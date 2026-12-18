@@ -1908,7 +1908,7 @@
       notes: { gapY: 0.5, size: 1.75, min: 1.0, gapX: 1.2, max: 8, ladder: [14, 12, 10], ladder300: [21, 19, 17, 14] },                  // комментарии сразу под названием; «|» делит строку влево/вправо
       // вторая колонка — состав и инструкция, с внутренней стороны от первой. Пробирка 1,5 мл: Ø 10,7 мм, по окружности видно
       // ≈33,6 мм от края этикетки, остальное уходит под нахлёст; 1,5 + 17 + 1,5 + 11,5 = 31,5 мм — с запасом 2 мм
-      side: { y: 0.3, size: 1.45, min: 0.9, gapY: 0.6, gapX: 1.0, ladder: [12, 10], ladder300: [17, 14, 12] },
+      side: { y: 0.3, size: 1.45, min: 0.9, gapY: 0.6, gapX: 1.0, gapSub: 0.8, ladder: [12, 10], ladder300: [17, 14, 12, 11] },
       foot: { h: 2.0, size: 1.6, min: 1.0, icon: 1.7, iconMin: 1.2, gap: 0.7, ladder: [13, 11], ladder300: [19, 16] },       // узким шрифтом: дата слева, автор справа, значки и лот между ними
       fields: [
         { id: 'conc', label: 'Концентрация', type: 'text', example: '2×', keep: true, chips: ['×', 'µ'] },
@@ -2381,10 +2381,40 @@
       const lay = (src, px, w) => src.length ? layoutNoteRows(src, px, font, meth, textOpts, w, gapLR, true) : [];
       const hOf = (parts, px) => parts.length ? (parts.length - 1) * Math.round(px * 1.2) + px + topX(px, parts) : 0;
       const wOk = (parts, px, w) => parts.every(p => p.reduce((a, t) => a + textW(font, px, 'normal', t, meth, w, textOpts), 0) + (p.length > 1 ? gapLR : 0) <= w);
-      const plan = px => { const pc = lay(srcC, px, wC), pi = lay(srcI, px, wI); return { pc, pi, ok: wOk(pc, px, wC) && wOk(pi, px, wI) && (lr && both ? Math.max(hOf(pc, px), hOf(pi, px)) : hOf(pc, px) + (both ? gapY : 0) + hOf(pi, px)) <= box.h }; };
-      let px = sizes.find(p => plan(p).ok), over = false;
-      if (px === undefined) { px = sizes.length ? sizes[sizes.length - 1] : mp(S2.min); over = true; }
-      const { pc, pi } = plan(px), pitch = Math.round(px * 1.2), cap = capH(font, px, 'normal', meth, textOpts); used.side = px;
+      // Варианты раскладки при кегле px. Состав можно пустить и в две колонки газетой (сначала вниз левая, потом правая),
+      // но только когда каждый компонент встаёт одной строкой: ширины колонок берутся по самому длинному компоненту в каждой,
+      // так что длинный компонент может занять больше половины, если соседняя колонка короче.
+      const gapS = mp(S2.gapSub), wS = Math.floor((w2 - gapS) / 2);
+      const natW = (p, px) => p.reduce((a, t) => a + textW(font, px, 'normal', t, meth, w2, textOpts), 0) + (p.length > 1 ? gapLR : 0);
+      const plans = px => {
+        const pi = lay(srcI, px, wI), hI = hOf(pi, px), iOk = wOk(pi, px, wI), out = [];
+        const fit = hC => iOk && (lr && both ? Math.max(hC, hI) : hC + (both && hC ? gapY : 0) + hI) <= box.h;
+        const pc = lay(srcC, px, wC);
+        if (wOk(pc, px, wC) && fit(hOf(pc, px))) out.push({ pc, pc2: null, pi, wraps: pc.length - srcC.length });
+        if (!lr && srcC.length >= 2) {
+          const per = srcC.map(r => lay([r], px, w2));
+          if (per.every(p => p.length === 1)) {
+            const ws = per.map(p => natW(p[0], px)), n = per.length;
+            for (const k of n % 2 ? [Math.ceil(n / 2), Math.floor(n / 2)] : [n / 2]) {
+              const wL = Math.max(...ws.slice(0, k)), wR = Math.max(...ws.slice(k));
+              if (wL + gapS + wR > w2) continue;
+              const L = per.slice(0, k).flat(), R = per.slice(k).flat();
+              // правая колонка — с середины, а если левой тесно — сразу за ней; правый край не выходит за колонку
+              const xR = Math.min(w2 - wR, Math.max(wL + gapS, w2 - wS));
+              if (fit(Math.max(hOf(L, px), hOf(R, px)))) { out.push({ pc: L, pc2: R, wL: xR - gapS, xR, wR: w2 - xR, pi, wraps: 0 }); break; }
+            }
+          }
+        }
+        return out;
+      };
+      // Выбор: самый крупный кегль, при котором состав встаёт без переносов — в одну колонку, а если нет, то в две;
+      // не выходит ни при каком кегле — самый крупный, при котором всё влезает с переносами
+      let px, pl, over = false;
+      for (const p of sizes) { const c = plans(p).find(x => x.wraps === 0); if (c) { px = p; pl = c; break; } }
+      if (!pl) for (const p of sizes) { const c = plans(p)[0]; if (c) { px = p; pl = c; break; } }
+      if (!pl) { px = sizes.length ? sizes[sizes.length - 1] : mp(S2.min); over = true; pl = { pc: lay(srcC, px, wC), pc2: null, pi: lay(srcI, px, wI) }; }
+      const { pc, pc2, pi, wL, xR, wR } = pl, pitch = Math.round(px * 1.2), cap = capH(font, px, 'normal', meth, textOpts); used.side = px;
+      const hC = pc2 ? Math.max(hOf(pc, px), hOf(pc2, px)) : hOf(pc, px), pcAll = pc2 ? pc.concat(pc2) : pc;
       const put = (parts, bx, w, y0) => {   // строки блока с базовой линией первой строки на y0 + cap
         const lines = [];
         parts.forEach((p, i) => {
@@ -2395,10 +2425,13 @@
         drawText(bits, W, H, { x: bx, y: box.y, w, h: box.h }, lines, font, px, 'normal', meth, thr, textOpts);
       };
       if (lr && both) { put(pc, x2, wC, 0); put(pi, x2 + wC + gapX, wI, 0); }
-      else { put(pc, x2, w2, 0); if (pi.length) put(pi, x2, w2, pc.length ? hOf(pc, px) + gapY : 0); }
+      else {
+        if (pc2) { put(pc, x2, wL, 0); put(pc2, x2 + xR, wR, 0); } else put(pc, x2, w2, 0);
+        if (pi.length) put(pi, x2, w2, hC ? hC + gapY : 0);
+      }
       const info = (parts, src) => `${mm(px / ppm)} мм · ${px} px · ${parts.length} стр.` + (parts.length !== src.length ? ` (из ${src.length})` : '') + (over ? ' · не влезает' : '');
-      hint('comp', srcC.length ? info(pc, srcC) : 'пусто', over && srcC.length > 0); hint('instr', srcI.length ? info(pi, srcI) : 'пусто', over && srcI.length > 0);
-      if (over) warn.push(`состав и инструкция не влезают во вторую колонку и при минимальном кегле ${mm(S2.min)} мм — сократи текст` + (both && !lr ? ' или поставь их рядом' : ''));
+      hint('comp', srcC.length ? info(pcAll, srcC) + (pc2 ? ' · в 2 колонки' : '') : 'пусто', over && srcC.length > 0); hint('instr', srcI.length ? info(pi, srcI) : 'пусто', over && srcI.length > 0);
+      if (over) warn.push(`состав и инструкция не влезают во вторую колонку и при минимальном кегле ${mm((sizes.length ? sizes[sizes.length - 1] : mp(S2.min)) / ppm)} мм — сократи текст` + (both && !lr ? ', поставь их рядом' : '') + ' или расширь вторую колонку в «Настройках»');
     } else { hint('comp', 'пусто'); hint('instr', 'пусто'); }
     for (const [id, nm] of [['name', 'название'], ['note', 'комментарий'], ['comp', 'состав'], ['instr', 'инструкция']]) if (badF[id]) {
       const list = [...new Set(badF[id])].join(', ');
