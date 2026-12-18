@@ -771,9 +771,9 @@
   <div class="hint" id="gHint">Сетка: основной штрих — целое число пикселей, одинаковый у всех букв строки. У FeDIN нужную толщину
     даёт ось насыщенности шрифта (wght): буква рисуется тем же контуром, только чуть светлее или темнее, а не утолщается
     растром, поэтому глазки и просветы не забиваются. «Авто» берёт ближайшую к рисунку шрифта толщину, «тоньше» и «жирнее» —
-    соседние. Высоты строчных и прописных — по пикселям, одинаковые буквы
+    соседние; у крупного жирного «авто» берёт штрих, при котором горизонтали и вертикали равны. Высоты строчных и прописных — по пикселям, одинаковые буквы
     растрируются одинаково, тонкие элементы не пропадают. Сетка+ сверх того: повороты тонких кривых — диагональным шагом,
-    глазки «e», «a», «8» не закрываются. Сравнить методы бок о бок — «Тесты» → «4 · Шрифты».</div>
+    глазки «e», «a», «8» не закрываются.</div>
   <div id="gOpts">
     <div class="row"><label for="gStemN">Штрих обычного</label><select id="gStemN">
         <option value="0">авто</option>
@@ -827,24 +827,7 @@
   <div class="row"><label for="test">Тест</label><select id="test">
       <option value="1">1 · Края и линейка</option>
       <option value="2">2 · Линии и детали</option>
-      <option value="3">3 · Тон и текст</option>
-      <option value="4">4 · Шрифты</option>
-      <option value="5">5 · Глифы: жирные</option>
-      <option value="6">6 · Глифы: обычные</option>
-      <option value="8">8 · Алфавит: жирные (латиница + кириллица)</option>
-      <option value="9">9 · Алфавит: обычные</option>
-      <option value="10">10 · Кириллица: обычные</option>
-      <option value="11">11 · Индексы и греческий (FeDIN)</option>
-      <option value="14">14 · Индексы и греческий (FeDIN Narrow)</option>
-      <option value="12">12 · Индексы комментария: латиница, цифры, греческий</option>
-      <option value="13">13 · Индексы названия: латиница, цифры, греческий</option>
-    </select></div>
-  <div class="row" id="tFontRow" hidden><label for="tFont">Шрифт</label><select id="tFont"></select></div>
-  <div class="row" id="tThrRow" hidden><label for="tThr">Порог текста <span id="tThrV" class="mono">128</span></label><input
-      type="range" id="tThr" min="1" max="254" value="128"></div>
-  <div class="row" id="tModeRow"><label for="tMode">Градиент в тесте 3</label><select id="tMode">
-      <option value="thr">Порог</option>
-      <option value="dith">Дизеринг</option>
+      <option value="3">3 · Текст всеми кеглями</option>
     </select></div>
   <button id="bTest">Сгенерировать тестовый лист</button>
 
@@ -1603,18 +1586,32 @@
       // индекс не темнее своей строки: у мелкого индекса лишний пиксель штриха забивает глазки (12 px при 2 px — уже Black)
       if (f.vf && o.scr && o.mainPx && !(want > 0) && nv > 1 && we > +gridFace(f, o.mainPx, wt, { ...o, scr: 0, mainPx: 0 }).wt + 100) { nv--; we = wghtFor(f, P, S, nv * S); }
     }
-    const meas = ch => { const b = hiRender(f, P, we, ch, S); return { b, bx: inkBox(b) }; };
-    const Hg = meas('H'), Zg = meas('z'), Lg = meas('l'), Pg = meas('p'), top = g => g.bx ? g.b.bl - g.bx.y0 : 0;
-    const capE = top(Hg) || 0.69 * P, xE = top(Zg) || 0.5 * P, ascE = top(Lg) || capE, descE = Pg.bx ? Pg.bx.y1 - Pg.b.bl : 0.22 * P;
-    let sv = stemOf(meas('I').b) || 0.1 * P, sh = 0.09 * P;
-    if (Hg.bx) {   // горизонтальный — перекладина «H» в среднем столбце
-      const { b, bx } = Hg, xm = (bx.x0 + bx.x1) >> 1;
-      let best = 0;
-      for (let y = bx.y0; y < bx.y1;) { if (!b.bin[y * b.w + xm]) { y++; continue; } let e = y; while (e < bx.y1 && b.bin[e * b.w + xm]) e++; best = Math.max(best, e - y); y = e; }
-      if (best) sh = best;
-    }
+    // высоты и толщины штрихов (точки ×S) при насыщенности w
+    const metr = w => {
+      const meas = ch => { const b = hiRender(f, P, w, ch, S); return { b, bx: inkBox(b) }; };
+      const Hg = meas('H'), Zg = meas('z'), Lg = meas('l'), Pg = meas('p'), top = g => g.bx ? g.b.bl - g.bx.y0 : 0;
+      const capE = top(Hg) || 0.69 * P, xE = top(Zg) || 0.5 * P, ascE = top(Lg) || capE, descE = Pg.bx ? Pg.bx.y1 - Pg.b.bl : 0.22 * P;
+      let sv = stemOf(meas('I').b) || 0.1 * P, sh = 0.09 * P;
+      if (Hg.bx) {   // горизонтальный — перекладина «H» в среднем столбце
+        const { b, bx } = Hg, xm = (bx.x0 + bx.x1) >> 1;
+        let best = 0;
+        for (let y = bx.y0; y < bx.y1;) { if (!b.bin[y * b.w + xm]) { y++; continue; } let e = y; while (e < bx.y1 && b.bin[e * b.w + xm]) e++; best = Math.max(best, e - y); y = e; }
+        if (best) sh = best;
+      }
+      return { capE, xE, ascE, descE, sv, sh };
+    };
+    let M = metr(we);
     // tgt — основное начертание: запасной шрифт получает те же толщины штрихов и высоты, чтобы не выбиваться из строки
-    const nh = tgt ? tgt.nh : Math.max(1, Math.round(sh / sv * nv));
+    let nh = tgt ? tgt.nh : Math.max(1, Math.round(M.sh / M.sv * nv));
+    // штрих у FeDIN задуман постоянным, но горизонтали в рисунке на 14–18 % тоньше вертикалей. При штрихе 1–3 px округление
+    // их уравнивает, а у крупного жирного (28 px при 300 dpi, 19 px при 203) выходит 4 px против 3 — штрих неровный.
+    // Утолщать горизонтали некуда: у «е», «а», «з» закрываются глазки. Поэтому при «авто» и «тоньше» берётся штрих
+    // на пиксель тоньше — такой, при котором горизонтали и вертикали равны (буква та же, чуть светлее)
+    if (!tgt && f.vf && !semi && (want === 0 || want === -1) && nv > 1 && nh < nv) {
+      const n2 = nv - 1, w2 = wghtFor(f, P, S, n2 * S), M2 = metr(w2);
+      if (Math.max(1, Math.round(M2.sh / M2.sv * n2)) === n2) { nv = n2; we = w2; M = M2; nh = n2; }
+    }
+    const { capE, xE, ascE, descE, sv, sh } = M;
     const dx = Math.max(-(S >> 1), Math.min(S, Math.round((nv * S - sv) / 2))), dy = Math.max(-(S >> 1), Math.min(S, Math.round((nh * S - sh) / 2)));
     const X = tgt ? tgt.X : Math.max(1, Math.round((xE + 2 * dy) / S)), C = tgt ? tgt.C : Math.max(X + 1, Math.round((capE + 2 * dy) / S));
     const A = tgt ? Math.max(C, tgt.A) : Math.max(C, Math.round((ascE + 2 * dy) / S)), D = tgt ? tgt.D : Math.max(1, Math.round(descE / S));
@@ -2631,7 +2628,7 @@
   function saveEppOpts() { storeJ.set('d11epp:opts', { v: 4, font: $('eFont').value, method: $('eMethod').value, thr: $('eThr').value, flip: $('eFlip').checked, auto: $('eAuto').checked, ...areaSaved(), gStemN: $('gStemN').value, gStemB: $('gStemB').value, gTrack: $('gTrack').value }); }
   ['eFont', 'eMethod', 'eThr', 'eAuto', 'eFlip', 'aW', 'aM', 'aSide', 'aW1', 'aW2', 'gStemN', 'gStemB', 'gTrack'].forEach(id => $(id).addEventListener('input', () => {
     $('eThrV').textContent = $('eThr').value; $('eThr').disabled = $('eAuto').checked; $('gOpts').hidden = $('gHint').hidden = !isGrid($('eMethod').value); saveEppOpts();
-    if (tab === 'epp') render(); else if (tab === 'test' && testN >= 4) makeTest(testN);
+    if (tab === 'epp') render(); else if (tab === 'test' && testN === 3) makeTest(testN);
   }));
 
   // ---------- изображение ----------
@@ -2657,12 +2654,10 @@
 
   // ---------- тестовые листы ----------
   // Геометрия в мм × px/мм профиля. Пиксельные узоры (рамки 0/2/4/8, пары, шахматки, толщины) нарочно остаются в px.
-  const BAY = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
   // наборы лестницы кеглей шаблона при данном dpi: [шрифт, начертание, px]
-  const TPL_SETS = dpi => [...ladFor('title', dpi).map(p => ['fedin', 'bold', p]), ...[...new Set([...ladFor('notes', dpi), ...ladFor('side', dpi)])].sort((a, b) => b - a).map(p => ['fedin', 'normal', p]), ...ladFor('foot', dpi).map(p => ['fedin-narrow', 'normal', p])];
   // Тестовый лист — тоже функция над данными, не над DOM.
   function createTestImage(spec) {
-    const { n, profile: Pf, labelPx, text: textOpts, testFont, testThreshold, fontLookup } = spec, meth = spec.method && isGrid(spec.method) ? spec.method : 'gridx';
+    const { n, profile: Pf, labelPx, text: textOpts, fontLookup } = spec, meth = spec.method && isGrid(spec.method) ? spec.method : 'gridx';
     const ppm = Pf.pxPerMm, k = ppm / 8, H = Pf.headPx;
     const W = Math.max(Math.round(20 * ppm), H + 8, labelPx || Math.round(40 * ppm));
     const c = makeRasterCanvas(W, H);
@@ -2701,104 +2696,39 @@
       T('ВЕРХ ↑', 20 * k, 24 * k, 10 * k);
       T(`${Pf.name} · ${Pf.dpi} dpi · ${H} px · рамки 0/2/4/8 px`, 20 * k, H - 16 * k, 8 * k);
       meta = { x0, ppm, headPx: H, dpi: Pf.dpi, name: Pf.name };
-    } else if (n === 8 || n === 9 || n === 10) {
-      // панграммы каждым кеглем лестницы (при текущем dpi): «жирные» — название, «обычные» — комментарий, дата, автор, лот
-      const LO = 'Jackdaws love my big sphinx of quartz', UP = 'QUICK ZEPHYRS BLOW VEXING DAFT JIM', M = 10;
-      const RU = 'Съешь же ещё этих мягких французских булок', RUP = 'ШИРОКАЯ ЭЛЕКТРИФИКАЦИЯ ЮЖНЫХ';
-      const T = ladFor('title', Pf.dpi), N = ladFor('notes', Pf.dpi), Fo = ladFor('foot', Pf.dpi), F0 = Fo[0], F1 = Fo[Fo.length - 1];
-      const rows = n === 8 ? [['fedin', 'bold', T[0], 'Sphinx 12,5% (1:10) Съешь'], ['fedin', 'bold', T[1], 'ШИРОКАЯ ЭЛЕКТРИФИКАЦИЯ'], ['fedin', 'bold', T[1], 'мягких французских булок'], ['fedin', 'bold', T[2], 'ЮЖНЫХ ГУБЕРНИЙ ДАСТ МОЩНЫЙ ТОЛЧОК'], ['fedin', 'bold', T[2], 'да выпей же чаю, подъём хозяйства №5']]
-        : n === 9 ? [['fedin', 'normal', N[0], LO + ' 5%'], ['fedin', 'normal', N[0], UP], ['fedin', 'normal', N[1], LO + ' 5%'], ['fedin', 'normal', N[2], LO + ' 5%'], ['fedin-narrow', 'normal', F0, UP + ' LOT'], ['fedin-narrow', 'normal', F1, LO]]
-        : [['fedin', 'normal', N[0], RU], ['fedin', 'normal', N[0], RUP], ['fedin', 'normal', N[1], 'да выпей чаю. ГУБЕРНИЙ ДАСТ МОЩНЫЙ ТОЛЧОК'], ['fedin', 'normal', N[2], RU + ', да выпей чаю'], ['fedin-narrow', 'normal', F0, 'ПОДЪЁМУ СЕЛЬСКОГО ХОЗЯЙСТВА № 5'], ['fedin-narrow', 'normal', F1, RU]];
-      const bits = new Uint8Array(W * H), bx = M + LW; let y = 2, skipped = 0;
-      for (const [fid, wt, px, txt] of rows) {
-        const f = fontLookup(fid); if (!f.ok) continue;
-        const m = textMetrics(f, px, wt, meth, undefined, textOpts);
-        if (y + m.lh > H) { skipped++; continue; }
-        labTxt(bits, String(px), M, y + Math.max(0, m.asc - LY));
-        drawText(bits, W, H, { x: bx, y, w: Math.max(1, W - M - bx), h: m.lh + 1 }, [{ text: txt, x: 0, y: m.asc }], f, px, wt, meth, -1, textOpts);
-        y += m.lh + 3;
-      }
-      if (skipped) message = `Тест ${n}: не влезло строк — ${skipped}`;
-      toImg(bits);
-    } else if (n === 11 || n === 14) {
-      // индексы и греческий на всех кеглях названия (слева, жирные) и комментария (справа, обычные); 11 — FeDIN, 14 — FeDIN Narrow
-      const nar = n === 14, f = fontLookup(nar ? 'fedin-narrow' : 'fedin'), M = 10, cw = Math.floor((W - 2 * M) / 2), bits = new Uint8Array(W * H);
-      if (!f.ok) return { error: 'Шрифт ' + (nar ? 'FeDIN Narrow' : 'FeDIN') + ' не загрузился — тест не построен' };
-      const T = ladFor('title', Pf.dpi), N = ladFor('notes', Pf.dpi);
-      const COL = nar
-        ? [['bold', T, ['H$_2$O Mg$^{2+}$ 10$^{-3}$ x$_i$', 'TNF-α IL-1β K$_m$ ΔΩµ', 'н$_{ср}$ $\\log_2$ 37$^\\circ$C λκ']], ['normal', N, ['OD$_{600}$ V$_{max}$ Mg$^{2+}$ a$_n$', '$\\alpha\\beta\\gamma$ в$_{ср}$ x$_{ij}$ t$_{1/2}$ 5$^{-3}$', 'ΓΔΘΛΞΠΣΦΨΩ ↔⇌′∝∼∓ H$_2$O 10$^{2}$']]]
-        : [['bold', T, ['H$_2$O Mg$^{2+}$ 10$^{-3}$', 'TNF-α IL-1β K$_m$', '$\\log_2$ 37$^\\circ$C ΔΩµ $\\pm\\to$ λκ']], ['normal', N, ['OD$_{600}$ V$_{max}$ Mg$^{2+}$', '$\\alpha\\beta\\gamma$ в$_{ср}$ x$_{ij}$ t$_{1/2}$', 'ΓΔΘΛΞΠΣΦΨΩ ↔⇌′∝∼∓ H$_2$O 10$^{2}$']]];
-      COL.forEach(([wt, szs, txts], ci) => {
-        let y = 2;
-        szs.forEach((px, k) => {
-          const txt = texParse(txts[k % txts.length]).s, m = textMetrics(f, px, wt, meth, txt, textOpts), x0 = M + ci * cw;
+    } else if (n === 3) {
+      // Текст всеми кеглями этикетки при текущем dpi, тем же движком, что и этикетка. Подпись слева — кегль.
+      // Столбцы: название (жирный), комментарий (обычный), состав (обычный с полужирным «**…**») и низ этикетки (узкий)
+      const T3 = ladFor('title', Pf.dpi), N3 = ladFor('notes', Pf.dpi), S3 = ladFor('side', Pf.dpi), F3 = ladFor('foot', Pf.dpi);
+      const TT = ['Буфер crRNA 10×', 'ПЦР H$_2$O Mg$^{2+}$', 'Съешь ещё 37 °C ЖЮ'], NT = ['Хранить при −20 °C', 'Jackdaws love my sphinx', 'мягких французских булок', 'quartz 0,5% (1:10) ЭЙФЯ'];
+      const ST = ['**150 мМ** NaCl', '**1 мМ** MgCl$_2$', '**0,1%** Tween 20', '**10%** глицерин'], FT = ['18.12.2026', 'LOT A-12 Fed'];
+      const cols = [
+        { w: 0.37, rows: T3.map((px, i) => ['fedin', 'bold', px, TT[i % TT.length]]), more: T3.map((px, i) => ['fedin', 'bold', px, TT[(i + 1) % TT.length]]) },
+        { w: 0.33, rows: N3.map((px, i) => ['fedin', 'normal', px, NT[i % NT.length]]), more: N3.map((px, i) => ['fedin', 'normal', px, NT[(i + 2) % NT.length]]) },
+        { w: 0.30, rows: [...S3.map((px, i) => ['fedin', 'normal', px, ST[i % ST.length]]), ...F3.map((px, i) => ['fedin-narrow', 'normal', px, FT[i % FT.length]])], more: [] }
+      ];
+      const M = 10, bits = new Uint8Array(W * H); let x0 = M, skipped = 0;
+      for (const col of cols) {
+        const cw = Math.floor((W - 2 * M) * col.w), tw = cw - LW - 4; let y = 2;
+        // сначала по строке на кегль; оставшееся место — те же кегли с другим текстом, пока помещаются
+        for (const [fid, wt, px, src, extra] of [...col.rows, ...col.more.map(r => [...r, 1])]) {
+          const f = fontLookup(fid); if (!f.ok) continue;
+          // слова с конца отбрасываются, пока строка не встанет в столбец
+          let words = texParse(src).s.split(' '), txt = words.join(' ');
+          while (words.length > 1 && textW(f, px, wt, txt, meth, undefined, textOpts) > tw) { words.pop(); txt = words.join(' '); }
+          const m = textMetrics(f, px, wt, meth, txt, textOpts);
+          if (y + m.lh > H) { if (!extra) skipped++; continue; }
           labTxt(bits, String(px), x0, y + Math.max(0, m.asc - LY));
-          drawText(bits, W, H, { x: x0 + LW, y, w: Math.max(1, cw - LW - 4), h: m.lh + 1 }, [{ text: txt, x: 0, y: m.asc }], f, px, wt, meth, -1, textOpts);
+          drawText(bits, W, H, { x: x0 + LW, y, w: tw, h: m.lh + 1 }, [{ text: txt, x: 0, y: m.asc }], f, px, wt, meth, -1, textOpts);
           y += m.lh + 3;
-        });
-      });
-      toImg(bits);
-    } else if (n === 12 || n === 13) {
-      // индексы: латиница, цифры и знаки, строчный греческий, «ср» — так же, как в этикетке (тем же путём, что «$x_{…}$»):
-      // 12 — индексы комментария (обычные), 13 — индексы названия (жирные). Подпись слева — кегль индекса
-      const f = fontLookup('fedin'), M = 10, bx = M + LW, bits = new Uint8Array(W * H); let y = 2;
-      if (!f.ok) return { error: 'Шрифт FeDIN не загрузился — тест не построен' };
-      const LAT = 'abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ', NUM = '0123456789+−=()/%°.,:', GR = 'αβγδεζηθικλµνξοπρςστυφχψω ΓΔΘΛΞΠΣΦΨΩ', SY = '↔⇌′∝∼∓±×', RU = 'абвгдеёжзийклмнопрстуфхцчшщъыьэюя АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ';
-      const wt = n === 12 ? 'normal' : 'bold', mains = ladFor(n === 12 ? 'notes' : 'title', Pf.dpi).slice().sort((a, b) => a - b);
-      const ix = t => MK_SUB + t + MK_END;
-      for (const P of mains) {
-        const spx = scriptPx(P), ms = textMetrics(f, spx, wt, meth, undefined, textOpts), dy = scriptDY(1, P), maxW = W - M - bx;
-        labTxt(bits, String(spx), M, y + Math.max(0, ms.asc - LY));
-        const big = n === 13 && P === mains[mains.length - 1];   // крупнейший жирный индекс — одной строкой, иначе лист не вмещает
-        for (const t of big ? [LAT.split(' ')[0] + ' ' + NUM] : [LAT.split(' ')[0] + ' ' + NUM + ' ' + SY, LAT.split(' ')[1] + ' ' + GR.split(' ')[0] + ' срнм']) {   // перенос по пробелам, чтобы ничего не обрезалось справа
-          let cur = '';
-          const put = () => { drawText(bits, W, H, { x: bx, y, w: maxW, h: ms.lh + 1 }, [{ text: ix(cur), x: 0, y: ms.asc - dy }], f, P, wt, meth, -1, textOpts); y += ms.lh + 1; };
-          for (const wd of t.split(' ')) { const tr = cur ? cur + ' ' + wd : wd; if (cur && textW(f, P, wt, ix(tr), meth, undefined, textOpts) > maxW) { put(); cur = wd; } else cur = tr; }
-          if (cur) put();
         }
-        y += 2;
+        x0 += cw;
       }
-      if (y > H) message = 'Тест ' + n + ': не влезает по высоте (' + y + ' из ' + H + ' px)';
+      if (skipped) message = `Тест 3: не влезло строк — ${skipped}`;
       toImg(bits);
-    } else if (n === 5 || n === 6) {
-      // Глифы лестницы кеглей (при текущем dpi): строка на каждый набор тем же движком, что и этикетка. Подпись слева — кегль.
-      // 5 — жирные наборы (название), 6 — обычные (комментарий; дата, автор и лот — узким); по полям 10 px: у краёв принтер не печатает
-      const bits = new Uint8Array(W * H), sets = TPL_SETS(Pf.dpi).filter(([, wt]) => (wt === 'bold') === (n === 5)), M = 10;
-      let cx = M, y = 2, colW = 0;
-      for (const [fid, wt, px] of sets) {
-        const f = fontLookup(fid); if (!f.ok) continue;
-        const txt = fid === 'fedin-narrow' ? '0123456789 LOT .,:-/%()+µ×°' : '0123456789 .,:-/%()+µ×°';
-        const m = textMetrics(f, px, wt, meth, undefined, textOpts), lh = m.lh + 2;
-        if (y + lh > H - 1) { cx += colW + 8; y = 2; colW = 0; if (cx > W - M - 40) continue; }
-        labTxt(bits, String(px), cx, y + Math.max(0, m.asc - LY));
-        const w = Math.ceil(textW(f, px, wt, txt, meth, undefined, textOpts)) + 1, bx = cx + LW;
-        drawText(bits, W, H, { x: bx, y, w: Math.max(1, Math.min(w + 2, W - M - bx)), h: lh }, [{ text: txt, x: 0, y: m.asc }], f, px, wt, meth, -1, textOpts);
-        colW = Math.max(colW, LW + w); y += lh + 1;
-      }
-      toImg(bits);
-    } else if (n === 4) {
-      // Шрифты: три колонки — прямой порог, ×4, «сетка»; строки — кегль и начертание.
-      const f = testFont, thr = testThreshold, bits = new Uint8Array(W * H), col = Math.floor(W / 3), pad = Math.round(0.6 * ppm);
-      if (!f.ok) return { error: `Шрифт «${f.name}» не загрузился — тест не построен` };
-      const meths = [['ss', '×4'], ['grid', 'сетка'], ['gridx', 'сетка+']];
-      const put = (txt, px, wt, ci, y, meth) => {
-        const m = textMetrics(f, px, wt, meth, undefined, textOpts), box = { x: ci * col + pad, y, w: col - pad - 1, h: m.lh + 1 };
-        drawText(bits, W, H, box, [{ text: txt, x: 0, y: m.asc }], f, px, wt, meth, thr, textOpts); return m.lh + 1;
-      };
-      let y = 1, hh = 0;
-      meths.forEach(([mt, t], ci) => { hh = Math.max(hh, put(`${f.short}: ${t}`, Math.round(1.25 * ppm), 'bold', ci, y, 'gridx')); });
-      y += hh + 1;
-      for (const [sz, wt] of [[1.25, 'normal'], [1.5, 'normal'], [1.5, 'bold'], [2, 'normal'], [2, 'bold'], [2.5, 'normal']]) {
-        const px = Math.round(sz * ppm), txt = `${mm(sz, 2)}${wt === 'bold' ? 'b' : ''} aeos 08 1lI`;
-        if (y + Math.max(...meths.map(([mt]) => textMetrics(f, px, wt, mt, undefined, textOpts).lh)) + 1 > H) break;
-        let hmax = 0; meths.forEach(([mt], ci) => { hmax = Math.max(hmax, put(txt, px, wt, ci, y, mt)); }); y += hmax;
-      }
-      for (let ci = 1; ci < 3; ci++) for (let j = 0; j < H; j++) bits[j * W + ci * col - 1] = j % 3 === 0 ? 1 : 0;   // пунктир между колонками
-      const id = x.createImageData(W, H); for (let i = 0; i < bits.length; i++) { const v = bits[i] ? 0 : 255; id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v; id.data[i * 4 + 3] = 255; }
-      x.putImageData(id, 0, 0);
     } else {
       P(0, 0, W, 1); P(0, H - 1, W, 1); P(0, 0, 1, H); P(W - 1, 0, 1, H);
-      T(n === 2 ? 'ТЕСТ 2 · линии и детали' : 'ТЕСТ 3 · тон и текст', 6 * k, 11 * k, 9 * k);
+      T('ТЕСТ 2 · линии и детали', 6 * k, 11 * k, 9 * k);
       const B2 = [
         { t: 'пары 1/2 px', w: 64, d: (a, b) => quad(a, b, [i => i % 2 === 0, (i, j) => j % 2 === 0, i => i % 4 < 2, (i, j) => j % 4 < 2]) },
         { t: 'шахматки 1–4', w: 64, d: (a, b) => quad(a, b, [1, 2, 3, 4].map(k => (i, j) => (Math.floor(i / k) + Math.floor(j / k)) % 2 === 0)) },
@@ -2806,32 +2736,14 @@
         { t: 'точки 2/3/4/6', w: 64, d: (a, b) => quad(a, b, [2, 3, 4, 6].map(k => (i, j) => i % k === 0 && j % k === 0)) },
         { t: 'толщины 1–6', w: 64, d: (a, b) => { let y = b + 1, xx = a + 33; for (let k = 1; k <= 6; k++) { P(a, y, 30, k); y += k + 4; P(xx, b, k, 64); xx += k + 2; } } }
       ];
-      const B3 = [
-        {
-          t: 'тон 0–100% · градиент', w: 144, d: (a, b) => {
-            for (let k = 0; k <= 8; k++)for (let j = 0; j < 34; j++)for (let i = 0; i < 16; i++)if (BAY[j % 4][i % 4] < k * 2) P(a + k * 16 + i, b + j);
-            const g = x.createLinearGradient(a, 0, a + 144, 0); g.addColorStop(0, '#000'); g.addColorStop(1, '#fff');
-            x.fillStyle = g; x.fillRect(a, b + 38, 144, 26); x.fillStyle = '#000';
-          }
-        },
-        { t: 'шрифты 8–16 px', w: 110, d: (a, b) => { let y = b;[8, 10, 12, 16].forEach(s => { y += s + 2; T(String(s), a, y, 8); T('Ёж 0O1lI', a + 14, y, s, 'normal'); }); } },
-        {
-          t: 'негатив', w: 100, d: (a, b) => {
-            P(a, b, 100, 30); P(a, b + 34, 100, 30); x.fillStyle = '#fff'; T('Негатив 12px', a + 4, b + 19, 12);
-            [1, 2, 3, 4].forEach((k, j) => P(a + 6 + j * 10, b + 38, k, 22));[1, 2, 3].forEach((k, j) => P(a + 54, b + 40 + j * 7, 40, k)); x.fillStyle = '#000';
-          }
-        },
-        { t: 'заливка', w: 32, d: (a, b) => P(a, b, 32, 64) }
-      ];
       let cx = 8; const by = Math.round(16 * k), ty = H - Math.round(5 * k);
-      for (const blk of (n === 2 ? B2 : B3)) { if (cx + blk.w > W - 8) continue; blk.d(cx, by); T(blk.t, cx, ty, 8 * k); cx += blk.w + 8; }
+      for (const blk of B2) { if (cx + blk.w > W - 8) continue; blk.d(cx, by); T(blk.t, cx, ty, 8 * k); cx += blk.w + 8; }
     }
     return { src: grayFromCanvas(c), meta, message };
   }
   function makeTest(n, show = true) {
     const result = ImageRenderer.test({ n, profile: prof(), labelPx: lenPx(),
-      text: readTextOptions(), testFont: fontById($('tFont').value),
-      testThreshold: +$('tThr').value, fontLookup: fontById, method: $('eMethod').value });
+      text: readTextOptions(), fontLookup: fontById, method: $('eMethod').value });
     if (result.error) { setStatus(result.error); return; }
     srcTest = result.src; testN = n;
     if (result.meta) testMeta = result.meta;
@@ -2839,11 +2751,7 @@
     if (n === 1) calcDpi();
     if (show) render();
   }
-  function testUi() { const n = +$('test').value; $('tFontRow').hidden = $('tThrRow').hidden = n !== 4; $('tModeRow').hidden = n !== 3; }
-  $('test').addEventListener('input', testUi);
   $('bTest').onclick = () => makeTest(+$('test').value);
-  $('tMode').addEventListener('input', () => { if (tab === 'test') render(); });
-  ['tFont', 'tThr'].forEach(id => $(id).addEventListener('input', () => { $('tThrV').textContent = $('tThr').value; if (testN === 4) makeTest(4, tab === 'test'); }));
   // пересобрать то, что зависит от профиля и длины, и перерисовать текущую вкладку
   function refresh() { if (testN) makeTest(testN, false); render(); }
 
@@ -2915,7 +2823,7 @@
       return renderGray(srcImg, { rot: $('rot').value, mode: $('mode').value, thr: +$('thr').value, inv: $('inv').checked, fit: $('fit').checked });
     }
     if (!srcTest) return noOut('Выбери тест и нажми «Сгенерировать тестовый лист».');
-    return renderGray(srcTest, { rot: 'auto', mode: $('tMode').value, thr: 128, inv: false, fit: $('fit').checked });
+    return renderGray(srcTest, { rot: 'auto', mode: 'thr', thr: 128, inv: false, fit: $('fit').checked });
   }
   function rasterizeGray(src, o, Pf, labelPx) {
     const HW = Pf.headPx, ppm = Pf.pxPerMm, L = o.fit ? labelPx : 0;
@@ -3164,7 +3072,7 @@
     if (eo.v !== 2 && eo.v !== 3 && eo.v !== 4) eo = { flip: eo.flip, aW: eo.aW, aM: eo.aM, aSide: eo.aSide };
     if (!store.get('d11fix25')) { store.set('d11fix25', '1'); if (numOf(eo.aW) === 22.5) delete eo.aW; }   // 22,5 мм в старых версиях были просто умолчанием и сохранялись случайно; теперь умолчание 25
     if (eo.v === 2) delete eo.method;   // до версии 3 не было «сетки+»: метод по умолчанию — новый   // старые настройки: шрифт и метод — новые по умолчанию
-    fillFontSelect($('eFont'), eo.font); fillFontSelect($('tFont'), eo.font);
+    fillFontSelect($('eFont'), eo.font);
     if (eo.method === 'man') eo.method = 'gridx';   // ручных глифов (DIN 2014, 203 dpi) больше нет
     if (eo.method) $('eMethod').value = eo.method;
     for (const k of ['gStemN', 'gStemB', 'gTrack']) if (eo[k] !== undefined) $(k).value = eo[k];
@@ -3174,7 +3082,7 @@
     $('eFlip').checked = !!eo.flip;
     if (eo.aW) $('aW').value = eo.aW; if (eo.aM) $('aM').value = eo.aM; if (eo.aSide) $('aSide').value = eo.aSide; if (eo.aW1) $('aW1').value = eo.aW1; if (eo.aW2) $('aW2').value = eo.aW2;
     $('dens').value = prof().densityDefault;   // плотность в интерфейсе не показывается: всегда умолчание профиля (у D11 — 3)
-    buildForm(); buildSym(); buildKegl(); libFill(''); testUi();
+    buildForm(); buildSym(); buildKegl(); libFill('');
     ui(); applyProfile();
   })();
 </script>
