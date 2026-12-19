@@ -2688,8 +2688,8 @@
   }
   // ---------- палитра: плавающая кнопка и панель с индексами, греческими буквами и знаками ----------
   let lastInp = null;
-  const SYM_NAMES = { 'f-conc': 'концентрация', 'f-name': 'название', 'f-note': 'комментарий', 'f-lot': 'лот', 'f-init': 'автор' };
-  const NO_MK = { 'f-lot': 1, 'f-init': 1 };   // формулы разбираются только в названии и комментарии; в лоте и авторе остальные знаки вставляются как есть
+  const SYM_NAMES = { 'f-conc': 'концентрация', 'f-name': 'название', 'f-note': 'комментарий', 'f-comp': 'состав', 'f-instr': 'инструкция', 'f-lot': 'лот', 'f-init': 'автор' };
+  const NO_MK = { 'f-lot': 1, 'f-init': 1 };   // формулы разбираются в названии, комментарии, составе и инструкции; в лоте и авторе остальные знаки вставляются как есть
   function insAt(inp, text, back) {   // вставка в позицию курсора; фокус не трогаем — экранная клавиатура не выскакивает и не прячется
     const a = inp.selectionStart ?? inp.value.length, z = inp.selectionEnd ?? a;
     inp.setRangeText(text, a, z, 'end'); if (back) { const p = inp.selectionStart - back; inp.setSelectionRange(p, p); }
