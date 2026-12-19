@@ -2223,6 +2223,7 @@
   // Перенос: обычно по пробелам. Если строка заполнена меньше чем на NOTE_FILL, а следующее слово не помещается,
   // слово режется посимвольно (строка добивается до края); слово длиннее целой строки режется всегда.
   const NOTE_FILL = 0.75;
+  let noteCuts = 0;   // сколько раз слово пришлось рвать посередине (см. вторую колонку: там такой кегль не берём)
   function wrapNoteWords(text, firstWidth, otherWidth, measure) {
     const words = noteWords(text);
     if (!words.length) return [''];
@@ -2234,6 +2235,7 @@
         if (measure(next) <= available) { line = next; word = ''; break; }
         if (line && (available < otherWidth || measure(line) >= NOTE_FILL * available)) { flush(); continue; }   // в суженной первой строке (рядом с левой частью) слова не режем
         if (!line && lines.length === 0 && firstWidth < otherWidth) { flush(); continue; }   // справа от левой части не поместилось даже начало: целиком на следующую строку
+        noteCuts++;
         const units = noteUnits(word), pre = line ? line + ' ' : '';
         let k = 0;
         while (k < units.length && measure(pre + units.slice(0, k + 1).join('')) <= available) k++;
@@ -2477,40 +2479,49 @@
       const hOf = (parts, px) => parts.length ? (parts.length - 1) * Math.round(px * 1.2) + px + topX(px, parts) : 0;
       const wOk = (parts, px, w) => parts.every(p => p.reduce((a, t) => a + textW(font, px, 'normal', t, meth, w, textOpts), 0) + (p.length > 1 ? gapLR : 0) <= w);
       // варианты раскладки при кегле px: состав одной колонкой и, если не рядом с инструкцией, газетой в две (splitCols)
-      const plans = px => {
-        const pi = lay(srcI, px, wI), hI = hOf(pi, px), iOk = wOk(pi, px, wI), out = [];
+      const plans = (px, ipx = px) => {   // ipx — кегль инструкции (не крупнее состава)
+        noteCuts = 0; const pi = lay(srcI, ipx, wI), cutI = noteCuts, hI = hOf(pi, ipx), iOk = wOk(pi, ipx, wI), out = [];
         const fit = hC => iOk && (lr && both ? Math.max(hC, hI) : hC + (both && hC ? gapY : 0) + hI) <= box.h;
-        const pc = lay(srcC, px, wC);
-        if (wOk(pc, px, wC) && fit(hOf(pc, px))) out.push({ pc, pc2: null, pi, wraps: pc.length - srcC.length });
+        noteCuts = 0; const pc = lay(srcC, px, wC), cuts = cutI + noteCuts;
+        if (wOk(pc, px, wC) && fit(hOf(pc, px))) out.push({ pc, pc2: null, pi, ipx, cuts, wraps: pc.length - srcC.length });
         const sp = !lr || !both ? splitCols(srcC, px, w2, gapLR) : null;
-        if (sp && fit(Math.max(hOf(sp.L, px), hOf(sp.R, px)))) out.push({ pc: sp.L, pc2: sp.R, wL: sp.wL, xR: sp.xR, wR: sp.wR, pi, wraps: 0 });
+        if (sp && fit(Math.max(hOf(sp.L, px), hOf(sp.R, px)))) out.push({ pc: sp.L, pc2: sp.R, wL: sp.wL, xR: sp.xR, wR: sp.wR, pi, ipx, cuts: cutI, wraps: 0 });
         return out;
       };
       // Выбор: самый крупный кегль, при котором состав встаёт без переносов — в одну колонку, а если нет, то в две;
       // не выходит ни при каком кегле — самый крупный, при котором всё влезает с переносами
-      let px, pl, over = false;
-      for (const p of sizes) { const c = plans(p).find(x => x.wraps === 0); if (c) { px = p; pl = c; break; } }
+      // Когда состав «над» инструкцией (или инструкции нет), а не рядом: перенос строки внутри компонента — не беда, лучше
+      // крупнее кегль; а если рядом стоит инструкция, она может быть на ступень мельче состава. Слова не рвём
+      let px, ipx, pl, over = false;
+      if (!lr) for (let i = 0; i < sizes.length && !pl; i++) for (const q of both ? [sizes[i], sizes[i + 1]] : [sizes[i]]) {
+        if (q === undefined) continue;
+        const ps = plans(sizes[i], q).filter(x => !x.cuts), c = ps.find(x => x.wraps === 0) || ps[0];
+        if (c) { px = sizes[i]; ipx = q; pl = c; break; }
+      }
+      if (!pl) for (const p of sizes) { const c = plans(p).find(x => x.wraps === 0); if (c) { px = p; pl = c; break; } }
       if (!pl) for (const p of sizes) { const c = plans(p)[0]; if (c) { px = p; pl = c; break; } }
       if (!pl) { px = sizes.length ? sizes[sizes.length - 1] : mp(S2.min); over = true; pl = { pc: lay(srcC, px, wC), pc2: null, pi: lay(srcI, px, wI) }; }
+      if (ipx === undefined) ipx = px;
+      const px0 = px;
       const { pc, pc2, pi, wL, xR, wR } = pl, pitch = Math.round(px * 1.2), cap = capH(font, px, 'normal', meth, textOpts); used.side = px;
       const hC = pc2 ? Math.max(hOf(pc, px), hOf(pc2, px)) : hOf(pc, px), pcAll = pc2 ? pc.concat(pc2) : pc;
-      const put = (parts, bx, w, y0) => {   // строки блока с базовой линией первой строки на y0 + cap
-        const lines = [];
+      const put = (parts, bx, w, y0, q = px) => {   // строки блока с базовой линией первой строки на y0 + cap; q — кегль блока
+        const lines = [], pt = Math.round(q * 1.2), cp = capH(font, q, 'normal', meth, textOpts);
         parts.forEach((p, i) => {
-          const y = y0 + cap + topX(px, parts) + i * pitch;
+          const y = y0 + cp + topX(q, parts) + i * pt;
           if (p[0]) lines.push({ text: p[0], x: 0, y });
-          if (p.length > 1 && p[1]) lines.push({ text: p[1], x: Math.round(w - textW(font, px, 'normal', p[1], meth, undefined, textOpts)), y });
+          if (p.length > 1 && p[1]) lines.push({ text: p[1], x: Math.round(w - textW(font, q, 'normal', p[1], meth, undefined, textOpts)), y });
         });
-        drawText(bits, W, H, { x: bx, y: box.y, w, h: box.h }, lines, font, px, 'normal', meth, thr, textOpts);
+        drawText(bits, W, H, { x: bx, y: box.y, w, h: box.h }, lines, font, q, 'normal', meth, thr, textOpts);
       };
       if (lr && both) { put(pc, x2, wC, 0); put(pi, x2 + wC + gapX, wI, 0); }
       else {
         if (pc2) { put(pc, x2, wL, 0); put(pc2, x2 + xR, wR, 0); } else put(pc, x2, w2, 0);
-        if (pi.length) put(pi, x2, w2, hC ? hC + gapY : 0);
+        if (pi.length) put(pi, x2, w2, hC ? hC + gapY : 0, ipx);
       }
-      const info = (parts, src) => `${mm(px / ppm)} мм · ${px} px · ${parts.length} стр.` + (parts.length !== src.length ? ` (из ${src.length})` : '') + (over ? ' · не влезает' : '');
+      const info = (parts, src, px = px0) => `${mm(px / ppm)} мм · ${px} px · ${parts.length} стр.` + (parts.length !== src.length ? ` (из ${src.length})` : '') + (over ? ' · не влезает' : '');
       if (!compMain) hint('comp', srcC.length ? info(pcAll, srcC) + (pc2 ? ' · в 2 колонки' : '') : 'пусто', over && srcC.length > 0);
-      hint('instr', srcI.length ? info(pi, srcI) : 'пусто', over && srcI.length > 0);
+      hint('instr', srcI.length ? info(pi, srcI, ipx) : 'пусто', over && srcI.length > 0);
       if (over) warn.push(`состав и инструкция не влезают во вторую колонку и при минимальном кегле ${mm((sizes.length ? sizes[sizes.length - 1] : mp(S2.min)) / ppm)} мм — сократи текст` + (both && !lr ? ', поставь их рядом' : '') + ' или расширь вторую колонку в «Настройках»');
     } else { if (!compMain) hint('comp', 'пусто'); hint('instr', 'пусто'); }
     for (const [id, nm] of [['name', 'название'], ['note', 'комментарий'], ['comp', 'состав'], ['instr', 'инструкция']]) if (badF[id]) {
@@ -2525,18 +2536,25 @@
   }
 
   // Публичный интерфейс рендерера: обе функции принимают обычные объекты, не DOM.
-  // «Строк в названии: до трёх» — название подбирается вместе с текстом под ним: самый крупный кегль (при равном — меньше
-  // строк), при котором комментарий и состав под названием ещё влезают. Иначе — обычный подбор (третья строка — в крайнем случае)
+  // Название подбирается вместе с текстом под ним (комментарий, состав под названием): текст под ним — не мельче 60 % названия;
+  // если при самом крупном названии это не так, берётся более мелкое название и более крупный текст. «Строк в названии: до
+  // трёх» — тот же подбор, но строки названия считаются от самого крупного кегля (две-три строки при равном размере — меньше)
   function createEppLabel(spec) {
     const V = spec.values;
-    if (V.tlines !== '3' || spec.titleForce || !(V.name || V.conc)) return createEppBitmap(spec);
-    const T = spec.template.title, ppm = spec.profile.pxPerMm;
+    if (spec.titleForce || !(V.name || V.conc)) return createEppBitmap(spec);
+    const three = V.tlines === '3', ratioOk = r => !r.used.notes || r.used.notes * 10 >= r.used.title * 6;
+    const r0 = createEppBitmap(spec);
+    if (!three && (!r0 || r0.error || (!r0.bodyOver && ratioOk(r0)))) return r0;
+    const T = spec.template.title, ppm = spec.profile.pxPerMm, kMax = three ? 3 : V.tlines === '1' ? 1 : 2;
     const sizes = sizesFor(spec.font, Math.max(4, Math.round(T.size * ppm)), Math.max(4, Math.round(T.min * ppm)), spec.ladders.title);
-    for (const px of sizes) for (const k of [1, 2, 3]) {
+    let best = !three && r0 && !r0.bodyOver ? r0 : null;
+    for (const px of sizes) for (let k = 1; k <= kMax; k++) {
       const r = createEppBitmap({ ...spec, titleForce: { px, k } });
-      if (r && (r.error || !r.bodyOver)) return r;
+      if (!r || r.error || r.bodyOver) continue;
+      if (ratioOk(r)) return r;
+      if (!best || (r.used.notes || 0) > (best.used.notes || 0)) best = r;
     }
-    return createEppBitmap(spec);
+    return best || r0 || createEppBitmap(spec);
   }
   // createEppBitmap(spec) -> {bits,w,h,warnings,hints,used,...}
   // rasterizeGray(src, options, profile, labelLengthPx) -> {image,preview,note,rot}
