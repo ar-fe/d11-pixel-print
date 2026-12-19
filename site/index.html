@@ -1974,6 +1974,7 @@
         { id: 'lay2', label: 'Место состава', type: 'choice', options: [['tb', 'слева, над инструкцией'], ['lr', 'слева, рядом с инструкцией'], ['main', 'под названием']], def: 'tb', keep: true },
         { id: 'ccol', label: 'Колонки состава', type: 'choice', options: [['auto', 'одна или две'], ['mix', 'смешанно: короткие — парами']], def: 'auto', keep: true },
         { id: 'split', label: 'Граница колонок', type: 'shift', def: '', keep: true },
+        { id: 'vgap', label: 'Промежутки по вертикали', type: 'choice', options: [['0', 'авто'], ['1', 'авто − 1 (поменьше)'], ['2', 'авто − 2 (минимум)']], def: '0', keep: true },
         { id: 'date', label: 'Дата', type: 'date' },
         { id: 'lot', label: 'Лот (LOT)', type: 'text', example: '', ph: 'A123', keep: true },
         { id: 'init', label: 'Автор', type: 'text', example: 'Fed', keep: true },
@@ -2313,6 +2314,7 @@
       method, values: V, ladders, template: TPL } = spec;
     const ppm = Pf.pxPerMm, H = Pf.headPx, W = Math.round(L * ppm), mp = v => Math.round(v * ppm);
     const thr = textOpts.thr, warn = [], hints = {};
+    const GY = ({ 1: 0.6, 2: 0.25 })[V.vgap] || 1;   // «Промежутки по вертикали»: доля обычных промежутков между блоками
     const hint = (id, t, bad = false) => { hints[id] = { text: t, bad: !!bad }; };
     const meth = font.bitmap ? 'direct' : method;
     // вторая колонка (состав и инструкция) — с внутренней стороны от первой; когда она заполнена, первая сужается до w1.
@@ -2333,10 +2335,12 @@
     let bodyOver = false, wraps2 = 0, cuts2 = 0;   // wraps2 — переносы и разрывы в составе второй колонки (см. «Граница колонок»)   // комментарий или состав под названием не влезли — см. createEppLabel
     // название: [концентрация] реагент, 1–2 строки, прижато к верху
     const badF = {}, parseF = (id, t) => { const r = texParse(t); if (r.bad.length) badF[id] = (badF[id] || []).concat(r.bad); return font.bitmap ? stripMk(r.s) : r.s; };   // «$…$» в названии и комментарии
-    const T = TPL.title, title = [parseF('name', V.conc), parseF('name', V.name)].filter(Boolean).join(' ');
+    // сэкономленное на промежутках отдаётся и названию: его поле по высоте растёт на столько же
+    const gyX = 2 * TPL.notes.gapY * (1 - GY), T = GY < 1 ? { ...TPL.title, h: TPL.title.h + gyX, h3: TPL.title.h3 + gyX } : TPL.title;
+    const title = [parseF('name', V.conc), parseF('name', V.name)].filter(Boolean).join(' ');
     let titleBottom = mp(T.y) - dT, titleLines = 0;
     if (title) {
-      const box = { x: ax, y: mp(T.y) - dT, w: aw, h: mp(T.h) }, r = fitText({ ...titleOpts(T, ladders.title, V.tlines), slack: Math.max(0, mp(TPL.notes.gapY) - 2), force: spec.titleForce }, title, font, ppm, box, meth, textOpts);
+      const box = { x: ax, y: mp(T.y) - dT, w: aw, h: mp(T.h) }, r = fitText({ ...titleOpts(T, ladders.title, V.tlines), slack: Math.max(0, mp(TPL.notes.gapY * GY) - 2), force: spec.titleForce }, title, font, ppm, box, meth, textOpts);
       if (!r) return null;   // заданный кегль и число строк (spec.titleForce) не встают
       const xu = r.xu || 0, xd = r.xd || 0;
       used.title = r.px; if (tight && r.lines.length > 1) r.gap = Math.max(0, r.gap - 1);   // плотно: интерлиньяж названия на 1 px меньше
@@ -2446,8 +2450,8 @@
         const i = barAt(s);
         return i < 0 ? [parseF('note', s)] : [parseF('note', s.slice(0, i).trim()), parseF('note', s.slice(i + 1).trim())];
       });
-      const top = titleBottom + mp(N.gapY), box = { x: ax, y: top, w: aw, h: Math.max(1, footTop - mp(N.gapY) - top) };
-      const gap = mp(N.gapX), gap0 = mp(N.gapY), gapCN = mp(N.gapY);   // gapCN — добавка между составом и комментарием
+      const top = titleBottom + mp(N.gapY * GY), box = { x: ax, y: top, w: aw, h: Math.max(1, footTop - mp(N.gapY * GY) - top) };
+      const gap = mp(N.gapX), gap0 = mp(N.gapY * GY), gapCN = mp(N.gapY * GY);   // gapCN — добавка между составом и комментарием
       let sizes = sizesFor(font, Math.max(4, mp(N.size)), Math.max(4, mp(N.min)), ladders.notes);
       if (srcM.length && sizes.length) {   // с составом — ещё и мелкие ступени второй колонки
         const lo = Math.min(...sizes);
@@ -2524,7 +2528,7 @@
     if (has2) {
       const S2 = TPL.side, lr = V.lay2 === 'lr';
       const srcC = compMain ? [] : rowsOf(comp, 'comp'), srcI = rowsOf(instr, 'instr'), both = srcC.length > 0 && srcI.length > 0;
-      const box = { x: x2, y: mp(S2.y), w: w2, h: H - mp(TPL.padBottom) - mp(S2.y) }, gapX = mp(S2.gapX), gapY = mp(S2.gapY), gapLR = mp(N.gapX);
+      const box = { x: x2, y: mp(S2.y), w: w2, h: H - mp(TPL.padBottom) - mp(S2.y) }, gapX = mp(S2.gapX), gapY = mp(S2.gapY * GY), gapLR = mp(N.gapX);
       const wC = lr && both ? Math.floor((w2 - gapX) / 2) : w2, wI = lr && both ? w2 - gapX - wC : w2;
       const sizes = sizesFor(font, Math.max(4, mp(S2.size)), Math.max(4, mp(S2.min)), ladders.side);
       const topX = (px, parts) => parts[0]?.some(hasMk) ? Math.max(0, richExt(font, px, 'normal', meth, parts[0].join(' '), textOpts).up - capH(font, px, 'normal', meth, textOpts)) : 0;
