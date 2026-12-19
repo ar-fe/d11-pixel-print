@@ -2375,8 +2375,8 @@
       return null;
     };
 
-    // «Колонки состава: смешанно» — подряд идущие короткие компоненты (каждый уже половины колонки) встают газетой в две
-    // колонки, длинный — во всю ширину (с переносом). Граница между колонками общая для всех пар. blocks — куски с номером
+    // «Колонки состава: смешанно» — подряд идущие короткие компоненты (каждый уже половины колонки) встают парами в строку
+    // (порядок чтения слева направо, сверху вниз — как введено), длинный — во всю ширину (с переносом). Граница между колонками общая для всех пар. blocks — куски с номером
     // первой строки i0, x и шириной w
     const mixCols = (src, px, wTot, gapLR) => {
       const gapS = mp(TPL.side.gapSub), wS = Math.floor((wTot - gapS) / 2);
@@ -2388,13 +2388,13 @@
         else groups.push({ long: per[i++] });
       }
       let wL = 0, wR = 0;
-      for (const g of groups) if (g.run && g.run.length > 1) { const k = Math.ceil(g.run.length / 2); g.run.forEach((r, i) => { if (i < k) wL = Math.max(wL, mw(r)); else wR = Math.max(wR, mw(r)); }); }
+      for (const g of groups) if (g.run && g.run.length > 1) g.run.forEach((r, i) => { if (i % 2 === 0) wL = Math.max(wL, mw(r)); else wR = Math.max(wR, mw(r)); });
       const xR = Math.min(wTot - wR, Math.max(wL + gapS, wTot - wS)), blocks = [];
       let i0 = 0, wraps = 0, ok = true;
       for (const g of groups) {
         const rows = g.long || g.run;
         if (g.long || rows.length === 1) { blocks.push({ rows, x: 0, w: wTot, i0 }); i0 += rows.length; wraps += rows.length - 1; if (!rows.every(p => mw(p) <= wTot)) ok = false; }
-        else { const k = Math.ceil(rows.length / 2); blocks.push({ rows: rows.slice(0, k), x: 0, w: xR - gapS, i0 }, { rows: rows.slice(k), x: xR, w: wTot - xR, i0 }); i0 += k; }
+        else { const k = Math.ceil(rows.length / 2); blocks.push({ rows: rows.filter((_, i) => i % 2 === 0), x: 0, w: xR - gapS, i0 }, { rows: rows.filter((_, i) => i % 2 === 1), x: xR, w: wTot - xR, i0 }); i0 += k; }
       }
       return { blocks, n: i0, wraps, ok, first: blocks.filter(b => !b.i0).flatMap(b => b.rows[0]) };
     };
@@ -2938,7 +2938,7 @@
     const Pf = prof(), T = task(); printErr = null; let i = 0, done = true;
     log(`PRINT ${what}: ${jobs.length} шт. · задача ${T} · профиль ${Pf.name} · плотность ${$('dens').value}`);
     try {
-      for (; i < jobs.length; i++) done = await printJob(T, Pf, jobs[i].img, 1, jobs.length > 1 ? `${jobs[i].cap} (${i + 1}/${jobs.length}) · ` : '') && done;
+      done = await printPages(T, Pf, jobs.map((j, k) => ({ img: j.img, copies: 1, tag: jobs.length > 1 ? `${j.cap} (${k + 1}/${jobs.length}) · ` : '' })));
       setStatus(done ? `Готово ✓ · ${what}` : 'Отправлено, но принтер не подтвердил завершение');
     } catch (e) {
       setStatus('Ошибка: ' + (jobs.length > 1 ? `на ${i + 1} из ${jobs.length} (до неё напечатано ${i}): ` : '') + e.message); log('ERR ' + e.message);
@@ -3110,70 +3110,85 @@
       taps.add(f);
     });
   }
-  // Одно задание печати. Для niimbluelib-задач copies уходит в принтер (PrintQuantity / SetPageSize / PrintStart).
-  async function printJob(T, Pf, img, copies, tag) {
-    const { bits, w: W, h } = img, bpr = Math.ceil(W / 8), cols = bpr * 8, pace = +$('pace').value;
-    const pages = copies, dens = +$('dens').value, lt = +$('lt').value, pack = $('pack').value, chunk = +$('chunk').value;
+  // Одно задание печати на несколько страниц: list = [{ img, copies, tag }]. Серия лотов и тестовые наклейки уходят одним
+  // заданием (PrintStart с общим числом страниц), а не отдельным заданием на каждую наклейку: каждое задание принтер
+  // начинает и заканчивает своей подачей ленты, отсюда большие промежутки между наклейками. Следующая страница
+  // отправляется, когда принтер отчитался о предыдущей. niimprint не умеет ни копий, ни страниц — там по заданию на наклейку.
+  async function printJob(T, Pf, img, copies, tag) { return printPages(T, Pf, [{ img, copies, tag }]); }
+  async function printPages(T, Pf, list) {
+    if (T !== 'niimprint') return printPages1(T, Pf, list);
+    let ok = true;
+    for (const it of list) for (let i = 1; i <= it.copies; i++) ok = await printPages1(T, Pf, [{ ...it, copies: 1, tag: it.tag + (it.copies > 1 ? `Копия ${i}/${it.copies} · ` : '') }]) && ok;
+    return ok;
+  }
+  async function printPages1(T, Pf, list) {
+    const pace = +$('pace').value, pages = list.reduce((a, it) => a + it.copies, 0);
+    const dens = +$('dens').value, lt = +$('lt').value, pack = $('pack').value, chunk = +$('chunk').value;
     const T0 = performance.now(), ms = () => Math.round(performance.now() - T0), lap = {};
     if (T === 'D110M_V4') { await cmd(0x23, [lt], 0x33); await cmd(0x21, [dens], 0x31); }     // в D110M_V4 порядок обратный
     else { await cmd(0x21, [dens], 0x31); await cmd(0x23, [lt], 0x33); }                    // плотность, тип бумаги
-    if (T === 'B1') await cmd(0x01, [...u16(pages), 0, 0, 0, 0, 0], 0x02);                   // PrintStart 7 байт
+    if (T === 'B1') await cmd(0x01, [...u16(pages), 0, 0, 0, 0, 0], 0x02);                   // PrintStart 7 байт: всего страниц
     else if (T === 'D110M_V4') await cmd(0x01, [...u16(pages), 0, 0, 0, 0, 0, 1, 0], 0x02);   // PrintStart 9 байт
     else await cmd(0x01, [1], 0x02);                                                           // PrintStart 1 байт
     if (T === 'D11_V1' || T === 'D110') await cmd(0x20, [1], 0x30);                           // PrintClear
-    if (T === 'D110M_V4') { await send(0xA3, [1]); await sleep(100); }                        // PrintStatus без ожидания
-    else await cmd(0x03, [1], 0x04);                                                           // PageStart
-    const ps = T === 'D11_V1' ? u16(h)
-      : T === 'niimprint' || T === 'D110' ? [...u16(h), ...u16(cols)]
-        : T === 'B1' ? [...u16(h), ...u16(cols), ...u16(copies)]
-          : [...u16(h), ...u16(cols), ...u16(copies), 0, 0, 0, 0, 0, 0, 0];                 // 13 байт
-    await cmd(0x13, ps, 0x14);                                                                 // SetPageSize
-    if (T === 'D11_V1' || T === 'D110') await cmd(0x15, u16(copies), 0x16);                   // PrintQuantity
     lap.setup = ms();
-    // строки → «прогоны»: одинаковые подряд идущие строки уходят одним пакетом с числом повторов,
-    // полностью пустые (режим «full») — коротким пакетом 0x84 [строка u16, повторы]. Так пакетов в разы меньше, чем строк.
-    const runs = [];
-    for (let y = 0; y < h; y++) {
-      const row = new Array(bpr).fill(0);
-      for (let x = 0; x < W; x++)if (bits[y * W + x]) row[x >> 3] |= 0x80 >> (x & 7);
-      const key = row.join(','), last = runs[runs.length - 1];
-      if (pack !== 'off' && last && last.rep < 255 && last.key === key) last.rep++;
-      else runs.push({ y, row, key, rep: 1, blank: row.every(b => b === 0) });
-    }
-    const packets = runs.map(r => r.blank && pack === 'full' ? pkt(0x84, [...u16(r.y), r.rep])
-      : pkt(0x85, [...u16(r.y), ...(T === 'niimprint' ? [0, 0, 0] : pixCounts(r.row, Pf.headPx)), r.rep, ...r.row]));
-    // Пакеты склеиваются в одну запись BLE до chunk байт: принтер разбирает поток байт (длинные пакеты и так приходят
-    // кусками по MTU), а каждая отдельная запись стоит один интервал соединения (десятки мс на Android).
-    let writes = 0, sent = 0;
-    for (let i = 0; i < packets.length;) {
-      if (printErr) throw new Error(printErr);
-      let n = packets[i].length, j = i + 1;
-      while (chunk && j < packets.length && n + packets[j].length <= chunk) n += packets[j++].length;
-      const buf = new Uint8Array(n); let o = 0; for (let k = i; k < j; k++) { buf.set(packets[k], o); o += packets[k].length; }
-      await write(buf); writes++; sent += n;
-      if (pace) await sleep(pace);
-      if (writes % 8 === 1) setStatus(`${tag}Отправка ${Math.round(runs[j - 1].y * 100 / h)}%`);
-      i = j;
-    }
-    lap.rows = ms(); lap.writes = writes; lap.bytes = sent;
-    lap.setupDone = lap.setup;
-    const pageWait = T === 'D11_V1' ? waitPageIndex(pages, 10000) : null;
-    await cmd(0xE3, [1], 0xE4);                                                                // PageEnd
-    lap.pageEnd = ms();
-    let done = false;
-    if (T === 'niimprint') {
-      await sleep(300);
-      for (let i = 0; i < 50 && !done; i++) {
-        if (printErr) throw new Error(printErr);
-        const r = await cmd(0xF3, [1], 0xF4); done = !!r.data[0]; if (!done) await sleep(200);
+    let printed = 0, done = false, writes = 0, sent = 0, nRuns = 0, rows = 0;
+    for (const { img, copies, tag } of list) {
+      const { bits, w: W, h } = img, bpr = Math.ceil(W / 8), cols = bpr * 8;
+      if (T === 'D110M_V4') { await send(0xA3, [1]); await sleep(100); }                      // PrintStatus без ожидания
+      else await cmd(0x03, [1], 0x04);                                                         // PageStart
+      const ps = T === 'D11_V1' ? u16(h)
+        : T === 'niimprint' || T === 'D110' ? [...u16(h), ...u16(cols)]
+          : T === 'B1' ? [...u16(h), ...u16(cols), ...u16(copies)]
+            : [...u16(h), ...u16(cols), ...u16(copies), 0, 0, 0, 0, 0, 0, 0];               // 13 байт
+      await cmd(0x13, ps, 0x14);                                                               // SetPageSize
+      if (T === 'D11_V1' || T === 'D110') await cmd(0x15, u16(copies), 0x16);                 // PrintQuantity
+      // строки → «прогоны»: одинаковые подряд идущие строки уходят одним пакетом с числом повторов,
+      // полностью пустые (режим «full») — коротким пакетом 0x84 [строка u16, повторы]. Так пакетов в разы меньше, чем строк.
+      const runs = [];
+      for (let y = 0; y < h; y++) {
+        const row = new Array(bpr).fill(0);
+        for (let x = 0; x < W; x++)if (bits[y * W + x]) row[x >> 3] |= 0x80 >> (x & 7);
+        const key = row.join(','), last = runs[runs.length - 1];
+        if (pack !== 'off' && last && last.rep < 255 && last.key === key) last.rep++;
+        else runs.push({ y, row, key, rep: 1, blank: row.every(b => b === 0) });
       }
-    } else {
-      done = pageWait ? await pageWait : await pollStatus(pages, 20000 + 5000 * pages);
-      if (printErr) throw new Error(printErr);
+      nRuns += runs.length; rows += h;
+      const packets = runs.map(r => r.blank && pack === 'full' ? pkt(0x84, [...u16(r.y), r.rep])
+        : pkt(0x85, [...u16(r.y), ...(T === 'niimprint' ? [0, 0, 0] : pixCounts(r.row, Pf.headPx)), r.rep, ...r.row]));
+      // Пакеты склеиваются в одну запись BLE до chunk байт: принтер разбирает поток байт (длинные пакеты и так приходят
+      // кусками по MTU), а каждая отдельная запись стоит один интервал соединения (десятки мс на Android).
+      for (let i = 0; i < packets.length;) {
+        if (printErr) throw new Error(printErr);
+        let n = packets[i].length, j = i + 1;
+        while (chunk && j < packets.length && n + packets[j].length <= chunk) n += packets[j++].length;
+        const buf = new Uint8Array(n); let o = 0; for (let k = i; k < j; k++) { buf.set(packets[k], o); o += packets[k].length; }
+        await write(buf); writes++; sent += n;
+        if (pace) await sleep(pace);
+        if (writes % 8 === 1) setStatus(`${tag}Отправка ${Math.round(runs[j - 1].y * 100 / h)}%`);
+        i = j;
+      }
+      printed += copies;
+      const pageWait = T === 'D11_V1' ? waitPageIndex(printed, 10000) : null;
+      await cmd(0xE3, [1], 0xE4);                                                              // PageEnd
+      if (T === 'niimprint') {
+        await sleep(300);
+        for (let i = 0; i < 50 && !done; i++) {
+          if (printErr) throw new Error(printErr);
+          const r = await cmd(0xF3, [1], 0xF4); done = !!r.data[0]; if (!done) await sleep(200);
+        }
+      } else {
+        done = pageWait ? await pageWait : await pollStatus(printed, 20000 + 5000 * copies);   // дождаться этой страницы, потом следующая
+        if (printErr) throw new Error(printErr);
+        if (!done) break;
+      }
+    }
+    lap.rows = ms();
+    if (T !== 'niimprint') {
       await cmd(0xF3, [1], 0xF4);                                                              // PrintEnd
       if (T === 'D110M_V4') { await send(0xDC, [1]); await sleep(200); }                      // Heartbeat без ожидания
     }
-    log(`TIME ${h} строк → ${runs.length} пакетов → ${lap.writes} записей, ${lap.bytes} байт (сжатие ${pack}, блок ${chunk || 'по одному'}, пауза ${pace} мс): настройка до ${lap.setup} мс, строки до ${lap.rows} мс, PageEnd до ${lap.pageEnd} мс, печать завершена на ${ms()} мс`);
+    log(`TIME ${list.length} стр. (${pages} наклеек), ${rows} строк → ${nRuns} пакетов → ${writes} записей, ${sent} байт (сжатие ${pack}, блок ${chunk || 'по одному'}, пауза ${pace} мс): настройка до ${lap.setup} мс, отправка и печать до ${lap.rows} мс, всё ${ms()} мс`);
     return done;
   }
   // своё окно «ОК / Отмена»: встроенное confirm() в встроенных страницах может молча не показываться
@@ -3215,11 +3230,8 @@
         const bad = [];
         for (const l of lots) { serOver = l; renderEpp(); if (!out || ['date', 'icons', 'lot'].some(id => $('fh-' + id).classList.contains('bad'))) bad.push(l); }
         if (bad.length) throw new Error(`${bad.length > 1 ? 'лоты' : 'лот'} ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? '…' : ''} не ${bad.length > 1 ? 'влезают' : 'влезает'} в нижнюю строку этикетки — сократи базу, дату или автора либо сними значки; ничего не напечатано`);
-        for (let i = 0; i < lots.length; i++) {
-          cur = lots[i]; curI = i; serOver = cur; renderEpp();
-          await run(out, `Лот ${cur} (${i + 1}/${lots.length}) · `);
-        }
-        cur = '';
+        const list = lots.map((l, i) => { serOver = l; renderEpp(); return { img: out, copies, tag: `Лот ${l} (${i + 1}/${lots.length}) · ` }; });
+        done = await printPages(T, Pf, list);
       } else await run(out, '');
       setStatus(done ? 'Готово ✓' + (lots ? ` · лотов: ${lots.length}` : '') : 'Отправлено, но принтер не подтвердил завершение');
       if (done && barcode) try { await readRfid(); } catch (e) { }
