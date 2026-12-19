@@ -1214,6 +1214,19 @@
   $('chunk').addEventListener('input', () => store.set('d11chunk', $('chunk').value));
 
   // ---------- этикетка ----------
+  // Размер этикетки записан в метке рулона, но принтер его не отдаёт: приложение NIIMBOT берёт его с сервера по номеру
+  // рулона (barcode). Тот же запрос: https://printers.niim.blue/other/niimbot-cloud/ (getCloudTemplateByOneCode).
+  // Ответ: width × height, мм; длина вдоль ленты — бо́льшая сторона. null — сервер не ответил или рулона не знает
+  async function cloudLabel(code) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
+    try {
+      const r = await fetch('https://print.niimbot.com/api/template/getCloudTemplateByOneCode', { method: 'POST', signal: ac.signal,
+        headers: { 'Content-Type': 'application/json', 'niimbot-user-agent': 'AppVersionName/999.0.0' }, body: JSON.stringify({ oneCode: code }) });
+      const d = (await r.json()).data;
+      if (!d || String(d.barcode) !== String(code) || !(+d.width > 0) || !(+d.height > 0)) return null;
+      return { w: +d.width, h: +d.height, name: (d.labelNames || d.names || []).find(x => x.languageCode === 'en' && x.name)?.name || d.name || '' };
+    } catch (e) { log('ERR облако NIIMBOT: ' + e.message); return null; } finally { clearTimeout(t); }
+  }
   async function readRfid() {
     const d = (await cmd(0x1A, [1], 0x1B)).data;
     if (d.length <= 1) { barcode = null; $('lbl').textContent = 'Метка рулона не читается (неоригинальный или не вставлен). Введи длину вручную.'; return; }
@@ -1221,10 +1234,16 @@
     barcode = str(); str();
     const total = (d[i] << 8) | d[i + 1], used = (d[i + 2] << 8) | d[i + 3], type = d[i + 4];
     if ([...$('lt').options].some(o => +o.value === type)) $('lt').value = type;
-    const saved = store.get('d11len:' + barcode);
-    if (saved) { $('len').value = saved; refresh(); }
-    $('lbl').textContent = `Рулон ${barcode} · осталось ${total - used} из ${total} · тип ${type}` +
-      (saved ? ` · длина ${saved} мм (запомнена)` : ' · размер неизвестен: введи длину с упаковки, я запомню');
+    const head = `Рулон ${barcode} · осталось ${total - used} из ${total} · тип ${type}`, saved = store.get('d11len:' + barcode);
+    if (saved) { $('len').value = saved; refresh(); $('lbl').textContent = head + ` · длина ${saved} мм (запомнена)`; return; }
+    $('lbl').textContent = head + ' · узнаю размер у NIIMBOT…';
+    const c = await cloudLabel(barcode);
+    if (c) {
+      const len = Math.max(c.w, c.h);
+      log(`LABEL ${barcode}: ${c.name} · ${c.w}×${c.h} мм`);
+      store.set('d11len:' + barcode, len); $('len').value = len; refresh();
+      $('lbl').textContent = head + ` · ${Math.min(c.w, c.h)}×${len} мм по номеру рулона (сервер NIIMBOT), длина ${len} мм`;
+    } else $('lbl').textContent = head + ' · размер не узнать (нет ответа от NIIMBOT): введи длину с упаковки, я запомню';
   }
   $('bRfid').onclick = async () => { busy = true; ui(); try { await readRfid(); } catch (e) { $('lbl').textContent = 'Ошибка: ' + e.message; } busy = false; ui(); };
   const lenMm = () => { const v = +$('len').value; return v > 0 ? v : 0; };
