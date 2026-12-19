@@ -2379,6 +2379,9 @@
         const lo = Math.min(...sizes);
         sizes = sizes.concat(sizesFor(font, Math.max(4, mp(TPL.side.size)), Math.max(4, mp(TPL.side.min)), ladders.side).filter(p => p < lo));
       }
+      // не крупнее названия: при длинном названии оно мельчает, и комментарий (с составом) — вслед за ним.
+      // Если в «Кеглях» все ступени комментария крупнее названия — остаётся самая мелкая
+      if (used.title && sizes.length) { const cap = sizes.filter(p => p <= used.title); sizes = cap.length ? cap : [Math.min(...sizes)]; }
       const compose = px => source.length ? layoutNoteRows(source, px, font, meth, textOpts, box.w, gap, wrap) : [];
       const rowW = (p, px) => p.reduce((s, t) => s + textW(font, px, 'normal', t, meth, box.w, textOpts), 0) + (p.length > 1 ? gap : 0);
       const topX = (px, parts) => parts[0]?.some(hasMk) ? Math.max(0, richExt(font, px, 'normal', meth, parts[0].join(' '), textOpts).up - capH(font, px, 'normal', meth, textOpts)) : 0;
