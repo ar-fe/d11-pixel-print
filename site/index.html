@@ -1861,14 +1861,30 @@
   }
   // Разбивка на две строки. mode 'words' — по пробелам и после знаков -/,;; 'chars' — внутри слова с дефисом;
   // без mode — сначала по словам, потом посимвольно. Выбирается самый ровный вариант.
-  function split2(text, fits, mode) {
-    const cand = [], ins = i => { for (let k = i - 1; k >= 0; k--) { const c = text[k]; if (c === MK_END) return false; if (c === MK_SUB || c === MK_SUP) return true; } return false; };   // позиция внутри индекса
+  // позиция i внутри индекса «$_…$» / «$^…$» — там не переносим
+  const inScript = (text, i) => { for (let k = i - 1; k >= 0; k--) { const c = text[k]; if (c === MK_END) return false; if (c === MK_SUB || c === MK_SUP) return true; } return false; };
+  // места переноса между словами: строка обрывается на i, следующая начинается с b (пробел пропускается, «-/,;» остаётся в первой)
+  function wordBreaks(text) {
+    const out = [];
     for (let i = 1; i < text.length; i++) {
-      const c = text[i - 1];
-      if (ins(i)) continue;
-      if (text[i] === ' ') cand.push([text.slice(0, i), text.slice(i + 1)]);
-      else if ('-/,;'.includes(c)) cand.push([text.slice(0, i), text.slice(i)]);
+      if (inScript(text, i)) continue;
+      if (text[i] === ' ') out.push({ i, b: i + 1 }); else if ('-/,;'.includes(text[i - 1])) out.push({ i, b: i });
     }
+    return out;
+  }
+  // три строки по словам: перебираются пары мест переноса, берётся самая узкая раскладка; fits(строки) → ширина или Infinity
+  function split3(text, fits) {
+    const br = wordBreaks(text); let best = null, bw = Infinity;
+    for (let p = 0; p < br.length; p++) for (let q = p + 1; q < br.length; q++) {
+      const ls = [text.slice(0, br[p].i), text.slice(br[p].b, br[q].i), text.slice(br[q].b)].map(t => t.trim());
+      if (ls.some(t => !t)) continue;
+      const w = fits(ls); if (w < bw) { bw = w; best = ls; }
+    }
+    return best;
+  }
+  function split2(text, fits, mode) {
+    const cand = [], ins = i => inScript(text, i);   // позиция внутри индекса
+    for (const { i, b } of wordBreaks(text)) cand.push([text.slice(0, i), text.slice(b)]);
     const pick = list => { let best = null, bw = Infinity; for (const [a, b] of list) { if (!a.trim() || !b.trim()) continue; const w = fits(a.trim(), b.trim()); if (w < bw) { bw = w; best = [a.trim(), b.trim()]; } } return best; };
     if (mode !== 'chars') { const words = pick(cand); if (words || mode === 'words') return words; }
     const chars = [];
@@ -1886,7 +1902,9 @@
     else for (let px = maxPx; px >= minPx; px--) sizes.push(px);
     return sizes;
   }
-  // Автоподгон поля: 1 строка с уменьшением до min → 2 строки → «не влезает» (рисуется минимальным кеглем с обрезкой).
+  // Автоподгон поля: 1 строка с уменьшением до min → 2 строки → (если разрешены) 3 строки по словам → «не влезает»
+  // (рисуется минимальным кеглем с обрезкой). Третья строка ничего не меняет там, где хватает двух: она идёт только вместо
+  // переноса внутри слова или «не влезает», и под неё есть отдельная высота fd.h3.
   function fitText(fd, text, f, ppm, box, meth, textOpts) {
     const wt = fd.weight, maxPx = Math.max(4, Math.round(fd.size * ppm)), minPx = Math.max(4, Math.round(fd.min * ppm));
     const sizes = sizesFor(f, maxPx, minPx, fd.ladder);
@@ -1905,10 +1923,17 @@
       const x = X(px, m, sp); if (okX(x)) return { px, m, lines: sp, gap, ...x };
     } return null; };
     const one = px => { const m = textMetrics(f, px, wt, meth, undefined, textOpts), x = X(px, m, [text]); return m.lh <= box.h && okX(x) && textW(f, px, wt, text, meth, box.w, textOpts) <= box.w ? { px, m, lines: [text], gap: 0, ...x } : null; };
-    if (fd.forceTwo) { const t2 = two('words') || two('chars'); if (t2) return t2; }   // принудительно две строки
     for (const px of sizes) { if (px < min1) break; const r = one(px); if (r) return r; }
     const byWords = two('words'); if (byWords) return byWords;
     for (const px of sizes) { if (px >= min1) continue; const r = one(px); if (r) return r; }
+    const three = () => { if ((fd.lines || 1) < 3 || !fd.h3) return null; const h3 = Math.round(fd.h3 * ppm); for (const px of sizes) {
+      const m = textMetrics(f, px, wt, meth, undefined, textOpts), gap = Math.max(1, Math.round(px * 0.1));
+      if (3 * m.lh + 2 * gap > h3) continue;
+      const sp = split3(text, ls => { const w = Math.max(...ls.map(t => textW(f, px, wt, t, meth, box.w, textOpts))); return w <= box.w ? w : Infinity; });
+      if (!sp) continue;
+      const x = X(px, m, sp); if (okX(x)) return { px, m, lines: sp, gap, ...x };
+    } return null; };
+    const byWords3 = three(); if (byWords3) return byWords3;
     const byChars = two('chars'); if (byChars) return byChars;
     const px = sizes.length ? sizes[sizes.length - 1] : minPx, m = textMetrics(f, px, wt, meth, undefined, textOpts), gap = Math.max(1, Math.round(px * 0.1));
     const sp = (fd.lines || 1) >= 2 && 2 * m.lh + gap <= box.h ? split2(text, (a, b) => Math.max(textW(f, px, wt, a, meth, undefined, textOpts), textW(f, px, wt, b, meth, undefined, textOpts))) : null;
@@ -1926,7 +1951,7 @@
       name: 'Эппендорф',
       area: { w: 25, margin: 1.5, side: 'right', w1: 17, w2: 11.5, gap: 1.5 },   // w1, w2 — ширины колонок, когда заполнена вторая
       padBottom: 0.3,
-      title: { y: 0.3, h: 4.5, size: 2.4, min: 1.5, min1: 2.0, lines: 2, weight: 'bold', ladder: [19, 16, 13], ladder300: [28, 24, 17] },        // [концентрация] название, 1–2 строки
+      title: { y: 0.3, h: 4.5, h3: 7.0, size: 2.4, min: 1.5, min1: 2.0, lines: 2, weight: 'bold', ladder: [19, 16, 13], ladder300: [28, 24, 17] },        // [концентрация] название, 1–3 строки (h3 — высота под три)
       notes: { gapY: 0.5, size: 1.75, min: 1.0, gapX: 1.2, max: 8, ladder: [14, 12, 10], ladder300: [21, 19, 17, 14] },                  // комментарии сразу под названием; «|» делит строку влево/вправо
       // вторая колонка — состав и инструкция, с внутренней стороны от первой. Пробирка 1,5 мл: Ø 10,7 мм, по окружности видно
       // ≈33,6 мм от края этикетки, остальное уходит под нахлёст; 1,5 + 17 + 1,5 + 11,5 = 31,5 мм — с запасом 2 мм
@@ -1935,6 +1960,7 @@
       fields: [
         { id: 'conc', label: 'Концентрация', type: 'text', example: '2×', keep: true, chips: ['×', 'µ'] },
         { id: 'name', label: 'Реагент', type: 'text', example: 'Phusion Master Mix Green', keep: true },
+        { id: 'tlines', label: 'Строк в названии', type: 'choice', options: [['1', 'одна'], ['2', 'до двух'], ['3', 'до трёх']], def: '2', keep: true },
         { id: 'note', label: 'Комментарий', type: 'area', example: '1500 µl | Store at -20\nMix before use, don\'t vortex', keep: true },
         { id: 'comp', label: 'Состав', type: 'area', example: '', ph: '**30 мМ** Tris-HCl pH 8,0', keep: true },
         { id: 'instr', label: 'Инструкция', type: 'area', example: '', ph: 'Хранить при +4 °C', keep: true },
@@ -2118,16 +2144,11 @@
   const ladFor = (key, dpi) => dpi >= 250 ? TPL[key].ladder300 : TPL[key].ladder;
   const lad = key => ladFor(key, prof().dpi);
   const ladderOf = key => { const on = lad(key).filter(p => { const c = $(`k-${key}-${p}`); return !c || c.checked; }); return on.length ? on : lad(key); };
-  const titleOpts = (T, ladder, lineMode) => {
-    const o = { ...T, ladder };
-    if (lineMode === '1') o.lines = 1;
-    if (lineMode === '2') o.forceTwo = true;
-    return o;
-  };
+  const titleOpts = (T, ladder, lineMode) => ({ ...T, ladder, lines: lineMode === '1' ? 1 : lineMode === '3' ? 3 : 2 });
   let keglDpi;
   function buildKegl() {
     keglDpi = prof().dpi >= 250;
-    const box = $('kegl'), saved = {}, keepLines = $('kLines') ? $('kLines').value : 'auto'; box.innerHTML = '';   // выбор кеглей не запоминается: при каждом открытии доступна вся лестница (как до появления переключателя)
+    const box = $('kegl'), saved = {}; box.innerHTML = '';   // выбор кеглей не запоминается: при каждом открытии доступна вся лестница (как до появления переключателя)
     for (const [key, name] of KEGL) {
       const w = document.createElement('div'); w.className = 'kegl'; const n = document.createElement('div'); n.className = 'kn'; n.textContent = name;
       const g = document.createElement('div'); g.className = 'checks'; g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Кегли: ' + name);
@@ -2141,18 +2162,11 @@
         l.append(c, ' ' + p + ' px'); g.append(l);
       }
       w.append(n, g);
-      if (key === 'title') {
-        const l = document.createElement('label'), sel = document.createElement('select'); sel.id = 'kLines'; l.className = 'kl';
-        for (const [v, t] of [['auto', 'авто'], ['1', 'только 1 строка'], ['2', 'только 2 строки']]) sel.add(new Option(t, v));
-        sel.value = saved.lines || keepLines; sel.addEventListener('input', () => { saveKegl(); if (tab === 'epp') render(); });
-        l.append('Строк: ', sel); w.append(l);
-      }
       box.append(w);
     }
   }
   function saveKegl() {
     const o = {}; for (const [k2] of KEGL) o[k2] = lad(k2).filter(q => $(`k-${k2}-${q}`).checked);
-    o.lines = $('kLines').value;
   }
   // превью, прилипшее к низу экрана: только печатаемая область этикетки, целый масштаб, если помещается
   let dockSee = false, dockOn = false, dockSqz = false, dockNat = 0, dockDim = null;   // dockSqz — док спрятан на время ввода: иначе поле в фокусе не поместилось бы над ним и панелью
@@ -2264,7 +2278,7 @@
 
   function createEppBitmap(spec, tight) {   // tight — {dT, dF}: повторный проход, если комментарий не влез; см. ниже
     const { profile: Pf, lengthMm: L, area: A, text: textOpts, font, footFont,
-      method, values: V, ladders, titleLineMode, template: TPL } = spec;
+      method, values: V, ladders, template: TPL } = spec;
     const ppm = Pf.pxPerMm, H = Pf.headPx, W = Math.round(L * ppm), mp = v => Math.round(v * ppm);
     const thr = textOpts.thr, warn = [], hints = {};
     const hint = (id, t, bad = false) => { hints[id] = { text: t, bad: !!bad }; };
@@ -2289,16 +2303,17 @@
     const T = TPL.title, title = [parseF('name', V.conc), parseF('name', V.name)].filter(Boolean).join(' ');
     let titleBottom = mp(T.y) - dT, titleLines = 0;
     if (title) {
-      const box = { x: ax, y: mp(T.y) - dT, w: aw, h: mp(T.h) }, r = fitText({ ...titleOpts(T, ladders.title, titleLineMode), slack: Math.max(0, mp(TPL.notes.gapY) - 2) }, title, font, ppm, box, meth, textOpts), xu = r.xu || 0, xd = r.xd || 0;
+      const box = { x: ax, y: mp(T.y) - dT, w: aw, h: mp(T.h) }, r = fitText({ ...titleOpts(T, ladders.title, V.tlines), slack: Math.max(0, mp(TPL.notes.gapY) - 2) }, title, font, ppm, box, meth, textOpts), xu = r.xu || 0, xd = r.xd || 0;
       used.title = r.px; if (tight && r.lines.length > 1) r.gap = Math.max(0, r.gap - 1);   // плотно: интерлиньяж названия на 1 px меньше
+      if (r.lines.length > 2) box.h = mp(T.h3);
       geo.mt = box.y + xu + r.m.asc - capH(font, r.px, T.weight, meth, textOpts) + dT;
       let y = xu + r.m.asc;
       const lines = r.lines.map(s => { const o = { text: s, x: 0, y }; y += r.m.lh + r.gap; return o; });
       drawText(bits, W, H, { ...box, h: box.h + xu + xd }, lines, font, r.px, T.weight, meth, thr, textOpts);
       titleBottom = box.y + xu + r.lines.length * r.m.lh + (r.lines.length - 1) * r.gap + xd;
       titleLines = r.lines.length;
-      hint('name', `${mm(r.px / ppm)} мм · ${r.px} px · ${r.lines.length === 1 ? '1 строка' : '2 строки'}` + (r.over ? ' · не влезает' : ''), r.over);
-      if (r.over) warn.push(`название не влезает и при минимальном кегле ${mm(T.min)} мм в две строки — сократи текст`);
+      hint('name', `${mm(r.px / ppm)} мм · ${r.px} px · ${r.lines.length === 1 ? '1 строка' : r.lines.length + ' строки'}` + (r.over ? ' · не влезает' : ''), r.over);
+      if (r.over) warn.push(`название не влезает и при минимальном кегле ${mm(T.min)} мм в ${V.tlines === '1' ? 'одну строку' : V.tlines === '3' ? 'три строки' : 'две строки'} — сократи текст` + (V.tlines === '3' ? '' : ' или разреши больше строк'));
     } else hint('name', 'пусто');
 
     // строки поля: «левое | правое» делится на две части
@@ -2516,7 +2531,6 @@
       method: $('eMethod').value, text: readTextOptions(),
       values, template: TPL, flip: $('eFlip').checked,
       ladders: { title: ladderOf('title'), notes: ladderOf('notes'), foot: ladderOf('foot'), side: ladderOf('side') },
-      titleLineMode: $('kLines') ? $('kLines').value : 'auto',
       wrapNotes: $('noteWrap').checked };
   }
   function renderEpp() {
@@ -2673,7 +2687,6 @@
     $('aW').value = String(TPL.area.w).replace('.', ','); $('aM').value = String(TPL.area.margin).replace('.', ','); $('aSide').value = TPL.area.side;
     $('aW1').value = String(TPL.area.w1).replace('.', ','); $('aW2').value = String(TPL.area.w2).replace('.', ',');
     for (const [key] of KEGL) for (const p of lad(key)) $(`k-${key}-${p}`).checked = true;
-    $('kLines').value = 'auto';
     saveEppOpts(); if (tab === 'epp') render(); setStatus('Область и кегли сброшены к умолчаниям');
   };
   const numOf = v => parseFloat(String(v).replace(',', '.'));
