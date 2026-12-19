@@ -1903,8 +1903,8 @@
     return sizes;
   }
   // Автоподгон поля: 1 строка с уменьшением до min → 2 строки → (если разрешены) 3 строки по словам → «не влезает»
-  // (рисуется минимальным кеглем с обрезкой). Третья строка ничего не меняет там, где хватает двух: она идёт только вместо
-  // переноса внутри слова или «не влезает», и под неё есть отдельная высота fd.h3.
+  // (рисуется минимальным кеглем с обрезкой). Под три строки — своя высота fd.h3. fd.force = {px, k}: только этот кегль
+  // и это число строк, иначе null — так название с «до трёх» подбирается вместе с текстом под ним (createEppLabel).
   function fitText(fd, text, f, ppm, box, meth, textOpts) {
     const wt = fd.weight, maxPx = Math.max(4, Math.round(fd.size * ppm)), minPx = Math.max(4, Math.round(fd.min * ppm));
     const sizes = sizesFor(f, maxPx, minPx, fd.ladder);
@@ -1915,24 +1915,28 @@
     const rich = hasMk(text), slack = rich ? (fd.slack || 0) : 0;
     const X = (px, m, ls) => { if (!rich) return { xu: 0, xd: 0 }; const a = richExt(f, px, wt, meth, ls[0], textOpts), z = richExt(f, px, wt, meth, ls[ls.length - 1], textOpts); return { xu: Math.max(0, a.up - m.asc), xd: Math.max(0, z.dn - m.desc) }; };
     const okX = x => x.xu + x.xd <= slack;
-    const two = mode => { if ((fd.lines || 1) < 2) return null; for (const px of sizes) {
-      const m = textMetrics(f, px, wt, meth, undefined, textOpts), gap = Math.max(1, Math.round(px * 0.1));
-      if (2 * m.lh + gap > box.h) continue;
-      const sp = split2(text, (a, b) => { const w = Math.max(textW(f, px, wt, a, meth, box.w, textOpts), textW(f, px, wt, b, meth, box.w, textOpts)); return w <= box.w ? w : Infinity; }, mode);
-      if (!sp) continue;
-      const x = X(px, m, sp); if (okX(x)) return { px, m, lines: sp, gap, ...x };
-    } return null; };
+    const wMax = (px, ls) => { const w = Math.max(...ls.map(t => textW(f, px, wt, t, meth, box.w, textOpts))); return w <= box.w ? w : Infinity; };
     const one = px => { const m = textMetrics(f, px, wt, meth, undefined, textOpts), x = X(px, m, [text]); return m.lh <= box.h && okX(x) && textW(f, px, wt, text, meth, box.w, textOpts) <= box.w ? { px, m, lines: [text], gap: 0, ...x } : null; };
+    const twoAt = (px, mode) => {
+      const m = textMetrics(f, px, wt, meth, undefined, textOpts), gap = Math.max(1, Math.round(px * 0.1));
+      if (2 * m.lh + gap > box.h) return null;
+      const sp = split2(text, (a, b) => wMax(px, [a, b]), mode);
+      if (!sp) return null;
+      const x = X(px, m, sp); return okX(x) ? { px, m, lines: sp, gap, ...x } : null;
+    };
+    const threeAt = px => {   // три строки по словам, в высоте fd.h3
+      const m = textMetrics(f, px, wt, meth, undefined, textOpts), gap = Math.max(1, Math.round(px * 0.1));
+      if (!fd.h3 || 3 * m.lh + 2 * gap > Math.round(fd.h3 * ppm)) return null;
+      const sp = split3(text, ls => wMax(px, ls));
+      if (!sp) return null;
+      const x = X(px, m, sp); return okX(x) ? { px, m, lines: sp, gap, ...x } : null;
+    };
+    if (fd.force) { const { px, k } = fd.force; return k === 1 ? one(px) : k === 2 ? twoAt(px, 'words') : threeAt(px); }
+    const two = mode => { if ((fd.lines || 1) < 2) return null; for (const px of sizes) { const r = twoAt(px, mode); if (r) return r; } return null; };
     for (const px of sizes) { if (px < min1) break; const r = one(px); if (r) return r; }
     const byWords = two('words'); if (byWords) return byWords;
     for (const px of sizes) { if (px >= min1) continue; const r = one(px); if (r) return r; }
-    const three = () => { if ((fd.lines || 1) < 3 || !fd.h3) return null; const h3 = Math.round(fd.h3 * ppm); for (const px of sizes) {
-      const m = textMetrics(f, px, wt, meth, undefined, textOpts), gap = Math.max(1, Math.round(px * 0.1));
-      if (3 * m.lh + 2 * gap > h3) continue;
-      const sp = split3(text, ls => { const w = Math.max(...ls.map(t => textW(f, px, wt, t, meth, box.w, textOpts))); return w <= box.w ? w : Infinity; });
-      if (!sp) continue;
-      const x = X(px, m, sp); if (okX(x)) return { px, m, lines: sp, gap, ...x };
-    } return null; };
+    const three = () => { if ((fd.lines || 1) < 3) return null; for (const px of sizes) { const r = threeAt(px); if (r) return r; } return null; };
     const byWords3 = three(); if (byWords3) return byWords3;
     const byChars = two('chars'); if (byChars) return byChars;
     const px = sizes.length ? sizes[sizes.length - 1] : minPx, m = textMetrics(f, px, wt, meth, undefined, textOpts), gap = Math.max(1, Math.round(px * 0.1));
@@ -2298,12 +2302,15 @@
       return { error: 'Печать отключена: шрифт не загрузился.', warnings: warn, hints, areaHint };
     }
     const bits = new Uint8Array(W * H), used = {}, geo = {}, dT = tight ? tight.dT : 0, dF = tight ? tight.dF : 0;
+    let bodyOver = false;   // комментарий или состав под названием не влезли — см. createEppLabel
     // название: [концентрация] реагент, 1–2 строки, прижато к верху
     const badF = {}, parseF = (id, t) => { const r = texParse(t); if (r.bad.length) badF[id] = (badF[id] || []).concat(r.bad); return font.bitmap ? stripMk(r.s) : r.s; };   // «$…$» в названии и комментарии
     const T = TPL.title, title = [parseF('name', V.conc), parseF('name', V.name)].filter(Boolean).join(' ');
     let titleBottom = mp(T.y) - dT, titleLines = 0;
     if (title) {
-      const box = { x: ax, y: mp(T.y) - dT, w: aw, h: mp(T.h) }, r = fitText({ ...titleOpts(T, ladders.title, V.tlines), slack: Math.max(0, mp(TPL.notes.gapY) - 2) }, title, font, ppm, box, meth, textOpts), xu = r.xu || 0, xd = r.xd || 0;
+      const box = { x: ax, y: mp(T.y) - dT, w: aw, h: mp(T.h) }, r = fitText({ ...titleOpts(T, ladders.title, V.tlines), slack: Math.max(0, mp(TPL.notes.gapY) - 2), force: spec.titleForce }, title, font, ppm, box, meth, textOpts);
+      if (!r) return null;   // заданный кегль и число строк (spec.titleForce) не встают
+      const xu = r.xu || 0, xd = r.xd || 0;
       used.title = r.px; if (tight && r.lines.length > 1) r.gap = Math.max(0, r.gap - 1);   // плотно: интерлиньяж названия на 1 px меньше
       if (r.lines.length > 2) box.h = mp(T.h3);
       geo.mt = box.y + xu + r.m.asc - capH(font, r.px, T.weight, meth, textOpts) + dT;
@@ -2452,6 +2459,7 @@
         const nc = cp.c.length + (cp.c2 ? cp.c2.length : 0);
         hint('comp', `${sz} · ${nc} стр.` + (nc !== srcM.length ? ` (из ${srcM.length})` : '') + ' · под названием' + (cp.c2 ? ' · в 2 колонки' : '') + ov, over);
       }
+      bodyOver = over;
       if (truncated) warn.push(`комментарий: после переноса ${allParts.length} строк, помещается только ${N.max}; лишние строки не печатаются`);
       if (over && !truncated) warn.push(`${srcM.length ? (sourceRows.length ? 'состав и комментарий' : 'состав') : 'комментарий'} не влезает и при минимальном кегле ${mm((sizes.length ? sizes[sizes.length - 1] : mp(N.min)) / ppm)} мм — сократи текст`);
     } else hint('note', 'пусто');
@@ -2511,12 +2519,25 @@
       h.text += ' · ⚠ ' + list; h.bad = true; hints[id] = h;
       warn.push(`${nm}: не разобрано — ${list}`);
     }
-    return { bits, w: W, h: H, warnings: warn, hints, used, areaHint,
+    return { bits, w: W, h: H, warnings: warn, hints, used, areaHint, bodyOver,
       area: has2 ? { x: Math.min(ax, x2), w: aw + g2 + w2 } : { x: ax, w: aw }, flip: spec.flip,
       dockInfo: ['название ' + (used.title || '—'), 'комментарий ' + (used.notes || '—'), 'низ ' + (used.foot || '—')].concat(has2 ? ['состав ' + (used.side || '—')] : []).join(' · ') + ' px' };
   }
 
   // Публичный интерфейс рендерера: обе функции принимают обычные объекты, не DOM.
+  // «Строк в названии: до трёх» — название подбирается вместе с текстом под ним: самый крупный кегль (при равном — меньше
+  // строк), при котором комментарий и состав под названием ещё влезают. Иначе — обычный подбор (третья строка — в крайнем случае)
+  function createEppLabel(spec) {
+    const V = spec.values;
+    if (V.tlines !== '3' || spec.titleForce || !(V.name || V.conc)) return createEppBitmap(spec);
+    const T = spec.template.title, ppm = spec.profile.pxPerMm;
+    const sizes = sizesFor(spec.font, Math.max(4, Math.round(T.size * ppm)), Math.max(4, Math.round(T.min * ppm)), spec.ladders.title);
+    for (const px of sizes) for (const k of [1, 2, 3]) {
+      const r = createEppBitmap({ ...spec, titleForce: { px, k } });
+      if (r && (r.error || !r.bodyOver)) return r;
+    }
+    return createEppBitmap(spec);
+  }
   // createEppBitmap(spec) -> {bits,w,h,warnings,hints,used,...}
   // rasterizeGray(src, options, profile, labelLengthPx) -> {image,preview,note,rot}
   // Вызовы для стороннего UI или автотестов не требуют элементов страницы.
@@ -2920,7 +2941,7 @@
   }
   // Единая граница: renderer работает с данными; UI только собирает настройки и показывает результат.
   const ImageRenderer = Object.freeze({
-    label: createEppBitmap,
+    label: createEppLabel,
     grayscale: rasterizeGray,
     test: createTestImage
   });
