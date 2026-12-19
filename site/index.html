@@ -360,6 +360,9 @@
     min-width: 0
   }
 
+  .shift button.chip { flex: 1; padding: 6px 8px; white-space: nowrap }
+  .shift button.chip.on { background: var(--accent, #333); color: #fff }
+
   .inrow input {
     flex: 1;
     width: auto !important
@@ -1969,6 +1972,8 @@
         { id: 'comp', label: 'Состав', type: 'area', example: '', ph: '**30 мМ** Tris-HCl pH 8,0', keep: true },
         { id: 'instr', label: 'Инструкция', type: 'area', example: '', ph: 'Хранить при +4 °C', keep: true },
         { id: 'lay2', label: 'Место состава', type: 'choice', options: [['tb', 'слева, над инструкцией'], ['lr', 'слева, рядом с инструкцией'], ['main', 'под названием']], def: 'tb', keep: true },
+        { id: 'ccol', label: 'Колонки состава', type: 'choice', options: [['auto', 'одна или две'], ['mix', 'смешанно: короткие — парами']], def: 'auto', keep: true },
+        { id: 'split', label: 'Граница колонок', type: 'shift', def: '', keep: true },
         { id: 'date', label: 'Дата', type: 'date' },
         { id: 'lot', label: 'Лот (LOT)', type: 'text', example: '', ph: 'A123', keep: true },
         { id: 'init', label: 'Автор', type: 'text', example: 'Fed', keep: true },
@@ -1980,20 +1985,30 @@
   const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const dateText = iso => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso || ''); return m ? `${m[3]}.${m[2]}.${m[1]}` : ''; };
   // значение поля для хранения (строка) и обратно
-  const fRaw = fd => fd.type === 'icons' ? ICONS.filter(([k]) => $(`f-${fd.id}-${k}`).checked).map(([k]) => k).join(',') : fd.type === 'area' || fd.type === 'choice' ? $('f-' + fd.id).value : $('f-' + fd.id).value.trim();
+  const fRaw = fd => fd.type === 'shift' ? $('f-' + fd.id).value : fd.type === 'icons' ? ICONS.filter(([k]) => $(`f-${fd.id}-${k}`).checked).map(([k]) => k).join(',') : fd.type === 'area' || fd.type === 'choice' ? $('f-' + fd.id).value : $('f-' + fd.id).value.trim();
   const fSet = (fd, v) => {
     if (fd.type === 'icons') { const s = new Set(String(v || '').split(',')); ICONS.forEach(([k]) => { $(`f-${fd.id}-${k}`).checked = s.has(k); }); }
     else { const e = $('f-' + fd.id); e.value = v ?? ''; if (fd.type === 'choice' && !e.value) e.value = fd.def; }
-    if (fd.id === 'comp' || fd.id === 'instr') lay2Vis();
+    if (fd.type === 'shift') splitShow();
+    if (fd.id === 'comp' || fd.id === 'instr' || fd.id === 'lay2') lay2Vis();
   };
   // «Место состава» нужно, только когда состав заполнен
   function lay2Vis() {
-    const c = $('f-comp'), on = !!(c && c.value.trim());
-    for (const id of ['fl-lay2', 'f-lay2', 'fh-lay2']) { const e = $(id); if (e) e.hidden = !on; }
+    const c = $('f-comp'), on = !!(c && c.value.trim()), i = $('f-instr'), l = $('f-lay2');
+    for (const id of ['fl-lay2', 'f-lay2', 'fh-lay2', 'fl-ccol', 'f-ccol', 'fh-ccol']) { const e = $(id); if (e) e.hidden = !on; }
+    const two = !!(i && i.value.trim()) || (on && !(l && l.value === 'main'));   // есть вторая колонка
+    for (const id of ['fl-split', 'f-split-row', 'fh-split']) { const e = $(id); if (e) e.hidden = !two; }
+  }
+  // «Граница колонок»: пусто — авто, иначе сдвиг границы в мм (минус — влево, как на превью). splitEff — где граница
+  // стоит сейчас (в том числе выбранная автоматически), от неё и шагают стрелки
+  let splitEff = 0;
+  function splitShow() {
+    const v = $('f-split').value, b = $('f-split-auto');
+    if (b) { b.textContent = v === '' ? 'Авто' : (+v > 0 ? '→ ' : +v < 0 ? '← ' : '') + String(Math.abs(+v)).replace('.', ',') + ' мм'; b.classList.toggle('on', v === ''); }
   }
   function buildForm() {
     const form = $('eForm'), last = storeJ.get('d11epp:last', null);
-    const changed = fd => () => { if (fd.keep) saveLast(); if (fd.id === 'comp' || fd.id === 'instr') lay2Vis(); if (tab === 'epp') renderSoon(); };
+    const changed = fd => () => { if (fd.keep) saveLast(); if (fd.id === 'comp' || fd.id === 'instr' || fd.id === 'lay2') lay2Vis(); if (tab === 'epp') renderSoon(); };
     for (const fd of TPL.fields) {
       const lab = document.createElement(fd.type === 'icons' ? 'div' : 'label'); lab.textContent = fd.label;
       let inp;
@@ -2005,6 +2020,17 @@
         }
         form.append(lab, inp);
         fSet(fd, last && last[fd.id] !== undefined ? last[fd.id] : fd.example);
+      } else if (fd.type === 'shift') {   // ← Авто →
+        lab.id = 'fl-' + fd.id;
+        const row = document.createElement('div'); row.className = 'inrow shift'; row.id = 'f-split-row'; row.setAttribute('role', 'group'); row.setAttribute('aria-labelledby', lab.id);
+        inp = document.createElement('input'); inp.type = 'hidden'; inp.id = 'f-' + fd.id;
+        inp.value = last && last[fd.id] !== undefined ? last[fd.id] : fd.def;
+        const mk = (t, id, aria, f) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = t; if (id) b.id = id; b.setAttribute('aria-label', aria); b.addEventListener('click', () => { inp.value = f(); splitShow(); changed(fd)(); }); return b; };
+        const step = k => () => { const A = areaOpts(), sg = A.side === 'left' ? -1 : 1;   // сдвиг на превью → ширина второй колонки
+          const lo = (5 - A.w2) * sg, hi = (Math.min(A.w, A.w1) - 8) * sg, [a, z] = lo < hi ? [lo, hi] : [hi, lo];
+          const n = Math.max(a, Math.min(z, Math.round(splitEff + k))); return String(n); };
+        row.append(mk('←', null, 'сдвинуть границу влево', step(-1)), mk('Авто', 'f-split-auto', 'граница автоматически', () => ''), mk('→', null, 'сдвинуть границу вправо', step(1)), inp);
+        form.append(lab, row); splitShow();
       } else if (fd.type === 'choice') {
         lab.htmlFor = 'f-' + fd.id; lab.id = 'fl-' + fd.id;
         inp = document.createElement('select'); inp.id = 'f-' + fd.id;
@@ -2304,7 +2330,7 @@
       return { error: 'Печать отключена: шрифт не загрузился.', warnings: warn, hints, areaHint };
     }
     const bits = new Uint8Array(W * H), used = {}, geo = {}, dT = tight ? tight.dT : 0, dF = tight ? tight.dF : 0;
-    let bodyOver = false;   // комментарий или состав под названием не влезли — см. createEppLabel
+    let bodyOver = false, wraps2 = 0, cuts2 = 0;   // wraps2 — переносы и разрывы в составе второй колонки (см. «Граница колонок»)   // комментарий или состав под названием не влезли — см. createEppLabel
     // название: [концентрация] реагент, 1–2 строки, прижато к верху
     const badF = {}, parseF = (id, t) => { const r = texParse(t); if (r.bad.length) badF[id] = (badF[id] || []).concat(r.bad); return font.bitmap ? stripMk(r.s) : r.s; };   // «$…$» в названии и комментарии
     const T = TPL.title, title = [parseF('name', V.conc), parseF('name', V.name)].filter(Boolean).join(' ');
@@ -2345,6 +2371,30 @@
       return null;
     };
 
+    // «Колонки состава: смешанно» — подряд идущие короткие компоненты (каждый уже половины колонки) встают газетой в две
+    // колонки, длинный — во всю ширину (с переносом). Граница между колонками общая для всех пар. blocks — куски с номером
+    // первой строки i0, x и шириной w
+    const mixCols = (src, px, wTot, gapLR) => {
+      const gapS = mp(TPL.side.gapSub), wS = Math.floor((wTot - gapS) / 2);
+      const mw = p => p.reduce((a, t) => a + textW(font, px, 'normal', t, meth, wTot, textOpts), 0) + (p.length > 1 ? gapLR : 0);
+      const per = src.map(r => layoutNoteRows([r], px, font, meth, textOpts, wTot, gapLR, true));
+      const short = per.map(p => p.length === 1 && mw(p[0]) <= wS), groups = [];
+      for (let i = 0; i < per.length;) {
+        if (short[i]) { let j = i; while (j < per.length && short[j]) j++; groups.push({ run: per.slice(i, j).map(p => p[0]) }); i = j; }
+        else groups.push({ long: per[i++] });
+      }
+      let wL = 0, wR = 0;
+      for (const g of groups) if (g.run && g.run.length > 1) { const k = Math.ceil(g.run.length / 2); g.run.forEach((r, i) => { if (i < k) wL = Math.max(wL, mw(r)); else wR = Math.max(wR, mw(r)); }); }
+      const xR = Math.min(wTot - wR, Math.max(wL + gapS, wTot - wS)), blocks = [];
+      let i0 = 0, wraps = 0, ok = true;
+      for (const g of groups) {
+        const rows = g.long || g.run;
+        if (g.long || rows.length === 1) { blocks.push({ rows, x: 0, w: wTot, i0 }); i0 += rows.length; wraps += rows.length - 1; if (!rows.every(p => mw(p) <= wTot)) ok = false; }
+        else { const k = Math.ceil(rows.length / 2); blocks.push({ rows: rows.slice(0, k), x: 0, w: xR - gapS, i0 }, { rows: rows.slice(k), x: xR, w: wTot - xR, i0 }); i0 += k; }
+      }
+      return { blocks, n: i0, wraps, ok, first: blocks.filter(b => !b.i0).flatMap(b => b.rows[0]) };
+    };
+
     // низ: дата слева, автор справа, посередине значки и лот (в рамке); всё узким шрифтом
     const F = TPL.foot, ff = footFont || font, icons = V.icons, nI = icons.length, lotV = V.lot;
     const fb = H - mp(TPL.padBottom) + dF, fbox = { x: ax, y: fb - mp(F.h), w: aw, h: mp(F.h) }, pad = Math.max(2, Math.round(0.25 * ppm));
@@ -2375,7 +2425,7 @@
         const total = (nI ? nI * s + (nI - 1) * ig : 0) + (nI && lotV ? gg : 0) + LW;
         let x = ax + D + gap + Math.max(0, Math.floor((room - total) / 2));
         const cy = fbox.y + base - Math.round(cap / 2);
-        if (nI) { icons.forEach((k, i) => drawIcon(bits, W, H, x + i * (s + ig), Math.round(cy - s / 2), s, k, thr)); x += nI * s + (nI - 1) * ig + gg; hint('icons', `${nI} шт. · ${mm(s / ppm)} мм · ${s} px`); }
+        if (nI) { used.icon = s; icons.forEach((k, i) => drawIcon(bits, W, H, x + i * (s + ig), Math.round(cy - s / 2), s, k, thr)); x += nI * s + (nI - 1) * ig + gg; hint('icons', `${nI} шт. · ${mm(s / ppm)} мм · ${s} px`); }
         if (lotV) { drawBadge(bits, W, H, x, fbox.y + base - cap - pad - 1, LW, cap + 2 * pad + 2, lotText, ff, px, 'normal', meth, pad + 1, pad + 1 + cap, thr, textOpts); hint('lot', `${mm(px / ppm)} мм · ${px} px · узкий обычный, в рамке`); }
       }
       footTop = fbox.y + base - cap - (lotV ? pad + 1 : 0);
@@ -2412,14 +2462,16 @@
       // варианты состава при кегле px: одной колонкой (wraps — сколько строк добавил перенос) и газетой в две
       const compPlans = px => {
         if (!srcM.length) return [{ c: [], c2: null, nC: 0, wraps: 0 }];
+        if (V.ccol === 'mix') { const m = mixCols(srcM, px, box.w, gap); return m.ok ? [{ c: [], c2: null, blocks: m.blocks, first: m.first, nC: m.n, wraps: m.wraps }] : []; }
         const out = [], c = layoutNoteRows(srcM, px, font, meth, textOpts, box.w, gap, true), sp = splitCols(srcM, px, box.w, gap);
         if (c.every(p => rowW(p, px) <= box.w)) out.push({ c, c2: null, nC: c.length, wraps: c.length - srcM.length });
         if (sp) out.push({ c: sp.L, c2: sp.R, wL: sp.wL, xR: sp.xR, wR: sp.wR, nC: Math.max(sp.L.length, sp.R.length), wraps: 0 });
         return out;
       };
-      const head = (cp, parts) => cp.c2 ? [cp.c[0].concat(cp.c2[0])] : cp.c.length ? cp.c : parts;   // первая строка блока — для запаса под верхние индексы
+      const head = (cp, parts) => cp.blocks ? [cp.first] : cp.c2 ? [cp.c[0].concat(cp.c2[0])] : cp.c.length ? cp.c : parts;   // первая строка блока — для запаса под верхние индексы
       const hOf = (px, cp, parts) => (cp.nC + parts.length - 1) * Math.round(px * 1.2) + topX(px, head(cp, parts)) + (cp.nC && parts.length ? gapCN : 0);
-      const fits = (px, parts, cp) => parts.length <= N.max && hOf(px, cp, parts) + px <= box.h && parts.every(p => rowW(p, px) <= box.w);
+      const ink = px => { const m = textMetrics(font, px, 'normal', meth, undefined, textOpts); return capH(font, px, 'normal', meth, textOpts) + m.desc; };
+      const fits = (px, parts, cp) => parts.length <= N.max && hOf(px, cp, parts) + Math.min(px, ink(px)) <= box.h && parts.every(p => rowW(p, px) <= box.w);
       // самый крупный кегль, при котором всё влезает, а состав встаёт без переносов (одной колонкой, если нет — в две);
       // не выходит — самый крупный, при котором влезает с переносами
       let px, cp, over = false;
@@ -2427,7 +2479,7 @@
       if (px === undefined && srcM.length) for (const p of sizes) { const P = compose(p), c = compPlans(p).find(x => fits(p, P, x)); if (c) { px = p; cp = c; break; } }
       if (px === undefined) {
         px = sizes.length ? sizes[sizes.length - 1] : mp(N.min); over = true;
-        cp = compPlans(px)[0] || (() => { const c = layoutNoteRows(srcM, px, font, meth, textOpts, box.w, gap, true); return { c, c2: null, nC: c.length, wraps: 0 }; })();
+        cp = compPlans(px)[0] || (V.ccol === 'mix' && (() => { const m = mixCols(srcM, px, box.w, gap); return { c: [], c2: null, blocks: m.blocks, first: m.first, nC: m.n, wraps: m.wraps }; })()) || (() => { const c = layoutNoteRows(srcM, px, font, meth, textOpts, box.w, gap, true); return { c, c2: null, nC: c.length, wraps: 0 }; })();
       }
       const allParts = compose(px), truncated = allParts.length > N.max, parts = allParts.slice(0, N.max);
       if (truncated) over = true;
@@ -2449,7 +2501,8 @@
         if (p[0]) lines.push({ text: p[0], x: x0, y });
         if (p.length > 1 && p[1]) lines.push({ text: p[1], x: x0 + Math.round(w - textW(font, px, 'normal', p[1], meth, undefined, textOpts)), y });
       });
-      if (cp.c2) { push(cp.c, 0, cp.wL, 0, 0); push(cp.c2, cp.xR, cp.wR, 0, 0); } else push(cp.c, 0, box.w, 0, 0);
+      if (cp.blocks) cp.blocks.forEach(b => push(b.rows, b.x, b.w, b.i0, 0));
+      else if (cp.c2) { push(cp.c, 0, cp.wL, 0, 0); push(cp.c2, cp.xR, cp.wR, 0, 0); } else push(cp.c, 0, box.w, 0, 0);
       push(parts, 0, box.w, cp.nC, cp.nC ? gapCN : 0);
       drawText(bits, W, H, box, lines, font, px, 'normal', meth, thr, textOpts);
       const sz = `${mm(px / ppm)} мм · ${px} px`, ov = over ? ' · не влезает' : '';
@@ -2458,8 +2511,8 @@
         hint('note', `${sz} · ${count} · свободно ${mm(box.h / ppm)} мм` + (tight ? ' · плотная раскладка' : '') + ov, over);
       } else hint('note', 'пусто');
       if (srcM.length) {
-        const nc = cp.c.length + (cp.c2 ? cp.c2.length : 0);
-        hint('comp', `${sz} · ${nc} стр.` + (nc !== srcM.length ? ` (из ${srcM.length})` : '') + ' · под названием' + (cp.c2 ? ' · в 2 колонки' : '') + ov, over);
+        const nc = cp.blocks ? cp.nC : cp.c.length + (cp.c2 ? cp.c2.length : 0);
+        hint('comp', `${sz} · ${nc} стр.` + ' · под названием' + (cp.blocks ? ' · смешанно' : cp.c2 ? ' · в 2 колонки' : nc !== srcM.length ? ` (из ${srcM.length})` : '') + ov, over);
       }
       bodyOver = over;
       if (truncated) warn.push(`комментарий: после переноса ${allParts.length} строк, помещается только ${N.max}; лишние строки не печатаются`);
@@ -2482,6 +2535,11 @@
       const plans = (px, ipx = px) => {   // ipx — кегль инструкции (не крупнее состава)
         noteCuts = 0; const pi = lay(srcI, ipx, wI), cutI = noteCuts, hI = hOf(pi, ipx), iOk = wOk(pi, ipx, wI), out = [];
         const fit = hC => iOk && (lr && both ? Math.max(hC, hI) : hC + (both && hC ? gapY : 0) + hI) <= box.h;
+        if (V.ccol === 'mix' && srcC.length && !(lr && both)) {
+          noteCuts = 0; const m = mixCols(srcC, px, w2, gapLR), tx = topX(px, [m.first]), hB = (m.n - 1) * Math.round(px * 1.2) + px + tx;
+          if (m.ok && fit(hB)) out.push({ pc: [], pc2: null, blocks: m.blocks, nB: m.n, hB, tx, pi, ipx, cuts: cutI + noteCuts, wraps: m.wraps });
+          return out;
+        }
         noteCuts = 0; const pc = lay(srcC, px, wC), cuts = cutI + noteCuts;
         if (wOk(pc, px, wC) && fit(hOf(pc, px))) out.push({ pc, pc2: null, pi, ipx, cuts, wraps: pc.length - srcC.length });
         const sp = !lr || !both ? splitCols(srcC, px, w2, gapLR) : null;
@@ -2503,12 +2561,13 @@
       if (!pl) { px = sizes.length ? sizes[sizes.length - 1] : mp(S2.min); over = true; pl = { pc: lay(srcC, px, wC), pc2: null, pi: lay(srcI, px, wI) }; }
       if (ipx === undefined) ipx = px;
       const px0 = px;
-      const { pc, pc2, pi, wL, xR, wR } = pl, pitch = Math.round(px * 1.2), cap = capH(font, px, 'normal', meth, textOpts); used.side = px;
-      const hC = pc2 ? Math.max(hOf(pc, px), hOf(pc2, px)) : hOf(pc, px), pcAll = pc2 ? pc.concat(pc2) : pc;
-      const put = (parts, bx, w, y0, q = px) => {   // строки блока с базовой линией первой строки на y0 + cap; q — кегль блока
-        const lines = [], pt = Math.round(q * 1.2), cp = capH(font, q, 'normal', meth, textOpts);
+      const { pc, pc2, pi, wL, xR, wR } = pl, pitch = Math.round(px * 1.2), cap = capH(font, px, 'normal', meth, textOpts); used.side = px; if (srcI.length) used.sideI = ipx;
+      const hC = pl.blocks ? pl.hB : pc2 ? Math.max(hOf(pc, px), hOf(pc2, px)) : hOf(pc, px), pcAll = pl.blocks ? pl.blocks.flatMap(b => b.rows) : pc2 ? pc.concat(pc2) : pc;
+      wraps2 = (pl.wraps || 0) + (pl.cuts || 0) + (over ? 99 : 0); cuts2 = (pl.cuts || 0) + (over ? 99 : 0);
+      const put = (parts, bx, w, y0, q = px, tx) => {   // строки блока с базовой линией первой строки на y0 + cap; q — кегль блока
+        const lines = [], pt = Math.round(q * 1.2), cp = capH(font, q, 'normal', meth, textOpts), t = tx ?? topX(q, parts);
         parts.forEach((p, i) => {
-          const y = y0 + cp + topX(q, parts) + i * pt;
+          const y = y0 + cp + t + i * pt;
           if (p[0]) lines.push({ text: p[0], x: 0, y });
           if (p.length > 1 && p[1]) lines.push({ text: p[1], x: Math.round(w - textW(font, q, 'normal', p[1], meth, undefined, textOpts)), y });
         });
@@ -2516,11 +2575,12 @@
       };
       if (lr && both) { put(pc, x2, wC, 0); put(pi, x2 + wC + gapX, wI, 0); }
       else {
-        if (pc2) { put(pc, x2, wL, 0); put(pc2, x2 + xR, wR, 0); } else put(pc, x2, w2, 0);
+        if (pl.blocks) pl.blocks.forEach(b => put(b.rows, x2 + b.x, b.w, b.i0 * pitch, px, pl.tx));
+        else if (pc2) { put(pc, x2, wL, 0); put(pc2, x2 + xR, wR, 0); } else put(pc, x2, w2, 0);
         if (pi.length) put(pi, x2, w2, hC ? hC + gapY : 0, ipx);
       }
       const info = (parts, src, px = px0) => `${mm(px / ppm)} мм · ${px} px · ${parts.length} стр.` + (parts.length !== src.length ? ` (из ${src.length})` : '') + (over ? ' · не влезает' : '');
-      if (!compMain) hint('comp', srcC.length ? info(pcAll, srcC) + (pc2 ? ' · в 2 колонки' : '') : 'пусто', over && srcC.length > 0);
+      if (!compMain) hint('comp', srcC.length ? info(pl.blocks ? Array(pl.nB) : pcAll, pl.blocks ? Array(pl.nB) : srcC) + (pl.blocks ? ' · смешанно' : pc2 ? ' · в 2 колонки' : '') : 'пусто', over && srcC.length > 0);
       hint('instr', srcI.length ? info(pi, srcI, ipx) : 'пусто', over && srcI.length > 0);
       if (over) warn.push(`состав и инструкция не влезают во вторую колонку и при минимальном кегле ${mm((sizes.length ? sizes[sizes.length - 1] : mp(S2.min)) / ppm)} мм — сократи текст` + (both && !lr ? ', поставь их рядом' : '') + ' или расширь вторую колонку в «Настройках»');
     } else { if (!compMain) hint('comp', 'пусто'); hint('instr', 'пусто'); }
@@ -2530,7 +2590,7 @@
       h.text += ' · ⚠ ' + list; h.bad = true; hints[id] = h;
       warn.push(`${nm}: не разобрано — ${list}`);
     }
-    return { bits, w: W, h: H, warnings: warn, hints, used, areaHint, bodyOver,
+    return { bits, w: W, h: H, warnings: warn, hints, used, areaHint, bodyOver, wraps2, cuts2, has2, w1mm: w1, w2mm: A.w2,
       area: has2 ? { x: Math.min(ax, x2), w: aw + g2 + w2 } : { x: ax, w: aw }, flip: spec.flip,
       dockInfo: ['название ' + (used.title || '—'), 'комментарий ' + (used.notes || '—'), 'низ ' + (used.foot || '—')].concat(has2 ? ['состав ' + (used.side || '—')] : []).join(' · ') + ' px' };
   }
@@ -2539,7 +2599,7 @@
   // Название подбирается вместе с текстом под ним (комментарий, состав под названием): текст под ним — не мельче 60 % названия;
   // если при самом крупном названии это не так, берётся более мелкое название и более крупный текст. «Строк в названии: до
   // трёх» — тот же подбор, но строки названия считаются от самого крупного кегля (две-три строки при равном размере — меньше)
-  function createEppLabel(spec) {
+  function createEppBalanced(spec) {
     const V = spec.values;
     if (spec.titleForce || !(V.name || V.conc)) return createEppBitmap(spec);
     const three = V.tlines === '3', ratioOk = r => !r.used.notes || r.used.notes * 10 >= r.used.title * 6;
@@ -2555,6 +2615,39 @@
       if (!best || (r.used.notes || 0) > (best.used.notes || 0)) best = r;
     }
     return best || r0 || createEppBitmap(spec);
+  }
+  // «Граница колонок»: задана — вторая колонка шире или уже на столько мм (за счёт основной). Авто: граница перебирается в пределах
+  // ±3 мм и берётся раскладка, где меньше всего слов порвано, низ (дата, лот, значки) не мельчает, а самый мелкий из комментария, состава и инструкции крупнее
+  // всего (при равном — следующий по мелкости); дальше — без переносов в составе, с более крупным названием, ближе к исходной границе
+  function createEppLabel(spec) {
+    const V = spec.values, A = spec.area, sg = A.side === 'left' ? -1 : 1, s = parseFloat(String(V.split || '').replace(',', '.'));
+    const W1 = Math.min(A.w, A.w1), at = d => d ? { ...spec, area: { ...A, w2: A.w2 + d, w1: W1 - d } } : spec;
+    const done = (r, d, auto) => {
+      if (r && r.hints && r.has2) {   // подсказка под кнопками: ширины левой и правой колонок
+        const [l, rr] = sg > 0 ? [r.w2mm, r.w1mm] : [r.w1mm, r.w2mm];
+        r.hints.split = { text: `${mm(l)} | ${mm(rr)} мм` + (auto ? ' · авто' + (d ? `, сдвинута на ${mm(Math.abs(d))} мм` : '') : ' · вручную; «Авто» в середине — вернуть'), bad: false };
+      }
+      if (r) r.splitVis = d * sg;
+      return r;
+    };
+    if (V.split !== '' && V.split != null && isFinite(s)) {
+      const d = Math.max(6 - A.w2, Math.min(W1 - 10, s * sg));
+      return done(createEppBalanced(at(d)), d, false);
+    }
+    const r0 = createEppBalanced(spec);
+    if (!r0 || r0.error || !r0.has2) return done(r0, 0, true);
+    const key = (r, d) => { const u = r.used, b = [u.notes, u.side, u.sideI].map(v => v || 0).sort((x, y) => x - y);   // кегли по возрастанию
+      return [-r.warnings.length, -r.cuts2, u.foot || 0, u.icon || 0, ...b, r.wraps2 ? 0 : 1, u.title || 0, -Math.abs(d)]; };
+    const better = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+    let best = r0, bd = 0, bk = key(r0, 0);
+    for (const d of [1, -1, 2, -2, 3, -3]) {
+      if (A.w2 + d < 6 || W1 - d < 10) continue;
+      const r = createEppBalanced(at(d));
+      if (!r || r.error) continue;
+      const k = key(r, d);
+      if (better(k, bk)) { best = r; bd = d; bk = k; }
+    }
+    return done(best, bd, true);
   }
   // createEppBitmap(spec) -> {bits,w,h,warnings,hints,used,...}
   // rasterizeGray(src, options, profile, labelLengthPx) -> {image,preview,note,rot}
@@ -2574,7 +2667,7 @@
   }
   function renderEpp() {
     const result = ImageRenderer.label(readLabelSpec());
-    $('eHint').textContent = result.areaHint;
+    $('eHint').textContent = result.areaHint; splitEff = result.splitVis || 0;
     for (const fd of TPL.fields) {
       const h = $('fh-' + fd.id), hint = result.hints[fd.id];
       h.textContent = hint ? hint.text : '';
@@ -2799,13 +2892,13 @@
     return { img: g.image, meta: result.meta };
   }
   // Тестовые наклейки: разные раскладки на ходовых растворах. Составы — по стандартным прописям: PBS и TAE — Sambrook &
-  // Russell, Molecular Cloning; RIPA — протокол Abcam; ПЦР-микс — вдвое от реакции NEB для Taq (10 мМ Tris-HCl pH 8,3,
+  // Russell, Molecular Cloning (20× PBS — та же пропись, ×20); RIPA — протокол Abcam; ПЦР-микс — вдвое от реакции NEB для Taq (10 мМ Tris-HCl pH 8,3,
   // 50 мМ KCl, 1,5 мМ MgCl₂, по 0,2 мМ каждого dNTP, 1,25 ед. Taq на 50 µl)
   const SAMPLES = [
     ['только основная колонка', { conc: '2×', name: 'Phusion HF Master Mix', note: '1 ml | −20 °C\nПеремешать перед работой', lot: 'A-12', init: 'Fed', icons: ['snow'] }],
-    ['состав под названием, в две колонки', { conc: '1×', name: 'PBS', note: 'pH 7,4 | RT', comp: '**137 мМ** NaCl\n**2,7 мМ** KCl\n**10 мМ** Na$_2$HPO$_4$\n**1,8 мМ** KH$_2$PO$_4$', lay2: 'main', init: 'Fed' }],
+    ['состав под названием, в две колонки', { conc: '20×', name: 'PBS', note: 'pH 7,4 в 1× | RT', comp: '**2,74 М** NaCl\n**54 мМ** KCl\n**200 мМ** Na$_2$HPO$_4$\n**36 мМ** KH$_2$PO$_4$', lay2: 'main', init: 'Fed' }],
     ['состав и инструкция слева', { name: 'RIPA-буфер', note: 'Хранить при 4 °C', comp: '**50 мМ** Tris-HCl pH 8,0\n**150 мМ** NaCl\n**1%** NP-40\n**0,5%** дезоксихолат Na\n**0,1%** SDS', instr: 'Ингибиторы протеаз — перед использованием', lay2: 'tb', init: 'Fed' }],
-    ['состав под названием, инструкция слева', { conc: '50×', name: 'TAE', note: 'RT', comp: '**2 М** Tris\n**1 М** уксусная кислота\n**50 мМ** ЭДТА pH 8,0', instr: 'Разводить 1:50', lay2: 'main', lot: '7', init: 'Fed' }],
+    ['состав под названием, смешанно; инструкция слева', { conc: '50×', name: 'TAE', note: 'RT', comp: '**2 М** Tris\n**1 М** CH$_3$COOH\n**50 мМ** ЭДТА pH 8,0', ccol: 'mix', instr: 'Разводить 1:50', lay2: 'main', lot: '7', init: 'Fed' }],
     ['микс: состав слева, без инструкции', { conc: '2×', name: 'ПЦР-микс', note: '1 ml | −20 °C', comp: '**20 мМ** Tris-HCl pH 8,3\n**100 мМ** KCl\n**3 мМ** MgCl$_2$\n**0,4 мМ** каждого dNTP\n**0,05 ед/µl** Taq', lay2: 'tb', lot: 'P-3', init: 'Fed', icons: ['snow'] }]
   ];
   function sampleSpec(v) {
